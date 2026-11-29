@@ -3,30 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
-  <meta name="theme-color" content="#2b2d31" />
-  <title>chat4two</title>
+  <meta name="theme-color" content="#090b10" />
+  <title>𝒸𝒽𝒶𝓉𝟦𝓉𝓌𝑜</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="stylesheet" href="./style.css" />
   <script>
-    // Suppress automatic browser install pop-up
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
     });
   </script>
 </head>
 <body>
+  <!-- AMBIENT BACKDROP GLOW -->
+  <div class="ambient-bg" aria-hidden="true"></div>
+
   <!-- ONE-TIME LOGIN GATE -->
   <div id="login-screen" class="screen">
     <div class="login-card">
-      <h1>chat4two</h1>
-      <p class="subtitle">Select who you are & enter PIN</p>
+      <div class="brand-badge">PRIVATE SPACE</div>
+      <h1>𝒸𝒽𝒶𝓉𝟦𝓉𝓌𝑜</h1>
+      <p class="subtitle">Choose your profile & unlock</p>
       <div class="user-selector">
         <button type="button" id="user-abhi" class="user-btn active" data-user="abhi">Abhi</button>
         <button type="button" id="user-pratishtha" class="user-btn" data-user="pratishtha">Pratishtha</button>
       </div>
-      <input type="password" id="pin-input" inputmode="numeric" placeholder="Enter PIN" autocomplete="off" />
-      <button type="button" id="login-btn" class="primary-btn">Enter Chat</button>
+      <input type="password" id="pin-input" inputmode="numeric" placeholder="••••" autocomplete="off" />
+      <button type="button" id="login-btn" class="primary-btn">Enter</button>
       <p id="login-error" class="error-text"></p>
     </div>
   </div>
@@ -42,6 +45,7 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <span class="mini-brand">𝒸𝒽𝒶𝓉𝟦𝓉𝓌𝑜</span>
         <button type="button" id="notif-btn" class="icon-btn hidden" title="Enable Push Notifications">🔔</button>
       </div>
     </header>
@@ -50,8 +54,8 @@
     <div id="pinned-bar" class="pinned-bar">
       <div class="pinned-header">
         <button type="button" id="pinned-toggle" class="pinned-toggle">
-          <span>📌</span>
-          <span id="pinned-text" class="pinned-text">Tap to set a pinned note...</span>
+          <span class="pin-icon">📌</span>
+          <span id="pinned-text" class="pinned-text">Tap Edit to pin a note...</span>
         </button>
         <button type="button" id="pinned-edit-btn" class="mini-btn">Edit</button>
       </div>
@@ -86,12 +90,14 @@
       <button type="button" id="image-cancel" class="icon-btn">✕</button>
     </div>
 
-    <!-- INPUT COMPOSER -->
-    <footer class="composer">
-      <input type="file" id="img-input" accept="image/*" hidden />
-      <button type="button" id="img-btn" class="attach-btn" title="Send Image">+</button>
-      <textarea id="msg-input" rows="1" placeholder="Message..."></textarea>
-      <button type="button" id="send-btn" class="send-btn">➤</button>
+    <!-- FLOATING CAPSULE COMPOSER -->
+    <footer class="composer-wrap">
+      <div class="composer">
+        <input type="file" id="img-input" accept="image/*" hidden />
+        <button type="button" id="img-btn" class="attach-btn" title="Send Image">+</button>
+        <textarea id="msg-input" rows="1" placeholder="Write something..."></textarea>
+        <button type="button" id="send-btn" class="send-btn">➤</button>
+      </div>
     </footer>
   </div>
 
