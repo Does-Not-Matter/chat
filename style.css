@@ -107,7 +107,7 @@ body {
   font-weight: 600;
   font-size: 14px;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
 #user-abhi.active {
@@ -132,6 +132,7 @@ body {
   text-align: center;
   letter-spacing: 5px;
   outline: none;
+  transition: border-color 0.18s ease;
 }
 
 #pin-input:focus {
@@ -178,7 +179,7 @@ body {
   height: 10px;
   border-radius: 50%;
   flex-shrink: 0;
-  transition: all 0.25s ease;
+  transition: background 0.3s ease, box-shadow 0.3s ease;
 }
 .dot.online {
   background: var(--green);
@@ -191,7 +192,11 @@ body {
   font-size: 15.5px;
   color: var(--text-header);
 }
-.partner-status { font-size: 11.5px; color: var(--text-muted); }
+.partner-status {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  transition: opacity 0.2s ease;
+}
 
 .topbar-actions {
   display: flex;
@@ -227,7 +232,7 @@ body {
   padding: 8px 0 8px;
   display: flex;
   flex-direction: column;
-  scroll-behavior: smooth;
+  overflow-anchor: auto;
   scrollbar-width: thin;
   scrollbar-color: #1e1f22 #2b2d31;
 }
@@ -264,10 +269,19 @@ body {
   display: flex;
   align-items: center;
   margin: 12px 16px;
+  max-height: 24px;
   color: var(--danger);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.5px;
+  overflow: hidden;
+  transition: opacity 0.28s ease, max-height 0.28s ease, margin 0.28s ease;
+}
+.unread-divider.dismissing {
+  opacity: 0;
+  max-height: 0;
+  margin-top: 0;
+  margin-bottom: 0;
 }
 .unread-divider::before, .unread-divider::after {
   content: "";
@@ -283,13 +297,23 @@ body {
   padding: 2px 16px;
   position: relative;
   user-select: none;
-  transition: background 0.1s ease;
-  animation: msgAppear 0.16s ease-out;
+  transition: background 0.14s ease;
 }
 
-@keyframes msgAppear {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
+/* Entrance motion applies ONLY to newly arriving messages */
+.msg-row.msg-enter {
+  animation: msgGlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes msgGlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .msg-row.first-in-group {
@@ -400,6 +424,7 @@ body {
   line-height: 22px;
   opacity: 0;
   user-select: none;
+  transition: opacity 0.12s ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -467,7 +492,12 @@ body {
   font-size: 12.5px;
   color: var(--text-primary);
   cursor: pointer;
-  transition: transform 0.1s ease, background 0.12s ease;
+  animation: pillPop 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
+}
+@keyframes pillPop {
+  from { transform: scale(0.85); opacity: 0.6; }
+  to { transform: scale(1); opacity: 1; }
 }
 .reaction-pill:active { transform: scale(0.92); }
 .reaction-pill.mine {
@@ -481,6 +511,7 @@ body {
   font-weight: 500;
   color: var(--text-muted);
   padding: 2px 18px 4px;
+  transition: opacity 0.22s ease;
 }
 
 /* RIGHT-TO-LEFT SWIPE REPLY ARROW */
