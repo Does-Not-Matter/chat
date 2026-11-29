@@ -21,8 +21,8 @@ const WORKER_URL = "https://chat-push.abhishekbosegd.workers.dev/";
 // =======================================
 
 const USERS = {
-  abhi: { name: "Abhi", color: "#808cf8" },
-  pratishtha: { name: "Pratishtha", color: "#f472b6" }
+  abhi: { name: "Abhi", color: "#5865f2" },
+  pratishtha: { name: "Pratishtha", color: "#eb459e" }
 };
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
 const PAGE_SIZE = 50;
@@ -379,6 +379,15 @@ function renderAvatarHtml(sender) {
   return `<div class="msg-avatar ${mineClass}" style="background:${userInfo.color}" ${titleAttr}>${initial}</div>`;
 }
 
+function renderReplyAvatarHtml(sender) {
+  const userInfo = USERS[sender] || { name: sender, color: "#5865f2" };
+  if (avatars[sender]) {
+    return `<img class="reply-avatar" src="${avatars[sender]}" alt="${userInfo.name}" />`;
+  }
+  const initial = userInfo.name.charAt(0).toUpperCase();
+  return `<span class="reply-avatar" style="background:${userInfo.color}">${initial}</span>`;
+}
+
 function renderMessages(opts = {}) {
   const { forceBottom = false, preserveScroll = false, prevScrollHeight = 0, prevScrollTop = 0 } = opts;
   const currentScrollTop = messagesContainer.scrollTop;
@@ -432,7 +441,8 @@ function renderMessages(opts = {}) {
       replyHtml = `
         <div class="reply-context-row">
           <span class="reply-spine"></span>
-          <span class="reply-author" style="color:${replyUser?.color || "#dbdee1"}">${replyUser?.name || ""}</span>
+          ${renderReplyAvatarHtml(msg.replyTo.sender)}
+          <span class="reply-author">${replyUser?.name || ""}</span>
           <span class="reply-preview-text">${escapeHtml(msg.replyTo.text)}</span>
         </div>`;
     }
@@ -443,7 +453,7 @@ function renderMessages(opts = {}) {
 
     const headerHtml = !isGrouped
       ? `<div class="msg-header">
-           <span class="msg-author" style="color:${USERS[msg.sender]?.color || "#f2f3f5"}">${USERS[msg.sender]?.name || msg.sender}</span>
+           <span class="msg-author">${USERS[msg.sender]?.name || msg.sender}</span>
            <span class="msg-time">${formatTime(msg.ts)}</span>
          </div>`
       : "";
@@ -519,7 +529,7 @@ function renderMessages(opts = {}) {
 
     row.addEventListener("touchmove", (e) => {
       if (swipeCancelled) return;
-      const dx = e.touches[0].clientX - startX; // negative when swiping right-to-left
+      const dx = e.touches[0].clientX - startX;
       const dy = Math.abs(e.touches[0].clientY - startY);
 
       if (!isSwiping) {
@@ -571,7 +581,6 @@ function renderMessages(opts = {}) {
 
     // Click / Tap handlers
     row.addEventListener("click", (e) => {
-      // Tap/click your own avatar to upload or change profile picture
       if (e.target.closest(".msg-avatar.mine")) {
         e.stopPropagation();
         avatarInput.click();
