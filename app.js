@@ -64,9 +64,25 @@ const msgInput = document.getElementById("msg-input");
 const isStandaloneApp = () =>
   window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
 
-// Service Worker Registration
+// Service Worker Registration & Auto-Update
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!refreshing) {
+      refreshing = true;
+      window.location.reload();
+    }
+  });
+
+  navigator.serviceWorker
+    .register("./sw.js", { updateViaCache: "none" })
+    .then((reg) => {
+      reg.update();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") reg.update();
+      });
+    })
+    .catch(() => {});
 }
 
 // Login UI Handlers
