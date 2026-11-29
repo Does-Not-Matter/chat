@@ -144,7 +144,6 @@ async function startChat() {
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
   await setupPresence();
-  setupPinnedBanner();
   setupMessagesStream();
 
   if (isStandaloneApp()) {
@@ -158,7 +157,6 @@ async function setupPresence() {
   const partnerPresenceRef = ref(db, `chats/${roomPin}/presence/${partner}`);
   const connectedRef = ref(db, ".info/connected");
 
-  // Capture lastReadTs before messages load so the unread divider knows where to start
   try {
     const initialSnap = await get(myPresenceRef);
     unreadCutoffTs = initialSnap.val()?.lastReadTs || 0;
@@ -246,36 +244,7 @@ function dismissUnreadBar() {
   }
 }
 
-// 2. Pinned Banner
-function setupPinnedBanner() {
-  const pinnedRef = ref(db, `chats/${roomPin}/pinned`);
-  const bar = document.getElementById("pinned-bar");
-  const textEl = document.getElementById("pinned-text");
-  const editor = document.getElementById("pinned-editor");
-  const input = document.getElementById("pinned-input");
-
-  onValue(pinnedRef, (snap) => {
-    const val = snap.val()?.text || "";
-    textEl.innerHTML = val ? linkify(escapeHtml(val)) : "Tap Edit to pin a note...";
-    input.value = val;
-  });
-
-  document.getElementById("pinned-toggle").addEventListener("click", () => {
-    bar.classList.toggle("expanded");
-  });
-
-  document.getElementById("pinned-edit-btn").addEventListener("click", () => {
-    editor.classList.toggle("hidden");
-    if (!editor.classList.contains("hidden")) input.focus();
-  });
-
-  document.getElementById("pinned-save-btn").addEventListener("click", () => {
-    set(pinnedRef, { text: input.value.trim(), updatedBy: me });
-    editor.classList.add("hidden");
-  });
-}
-
-// 3. Messages Stream & Sequential Scroll History
+// 2. Messages Stream & Sequential Scroll History
 function setupMessagesStream() {
   const msgsRef = ref(db, `chats/${roomPin}/messages`);
   const liveQuery = query(msgsRef, orderByKey(), limitToLast(PAGE_SIZE));
@@ -539,7 +508,7 @@ document.getElementById("context-cancel").addEventListener("click", () => {
   clearContext();
 });
 
-// 4. Image Compression & Preview
+// 3. Image Compression & Preview
 const imgInput = document.getElementById("img-input");
 document.getElementById("img-btn").addEventListener("click", () => imgInput.click());
 
@@ -575,7 +544,7 @@ document.getElementById("image-cancel").addEventListener("click", () => {
   document.getElementById("image-preview-bar").classList.add("hidden");
 });
 
-// 5. Sending & Typing State
+// 4. Sending & Typing State
 function autoResizeInput() {
   msgInput.style.height = "auto";
   msgInput.style.height = Math.min(msgInput.scrollHeight, 110) + "px";
@@ -645,7 +614,7 @@ async function sendMessage() {
   }
 }
 
-// 6. Push Notification Token Registration (App-only)
+// 5. Push Notification Token Registration (App-only)
 async function setupPushNotifications() {
   const notifBtn = document.getElementById("notif-btn");
   notifBtn.classList.remove("hidden");
