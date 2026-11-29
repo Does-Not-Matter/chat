@@ -1,15 +1,15 @@
 :root {
   --bg-obsidian: #090b10;
-  --bg-surface: rgba(18, 21, 30, 0.78);
-  --bg-elevated: rgba(26, 30, 43, 0.85);
+  --bg-surface: rgba(17, 20, 29, 0.84);
+  --bg-elevated: rgba(24, 28, 40, 0.9);
   --bg-hover: rgba(255, 255, 255, 0.04);
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-glow: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-glow: rgba(255, 255, 255, 0.16);
   --text-primary: #eef0f6;
   --text-muted: #7f879c;
-  --abhi-accent: #6366f1;
-  --pratishtha-accent: #ec4899;
-  --dual-gradient: linear-gradient(135deg, #6366f1 0%, #ec4899 100%);
+  --accent-solid: #4f46e5;
+  --abhi-solid: #4f46e5;
+  --pratishtha-solid: #db2777;
   --danger: #f43f5e;
   --green: #10b981;
 }
@@ -27,25 +27,11 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   height: 100dvh;
   overflow: hidden;
-  position: relative;
 }
 
 .hidden { display: none !important; }
 
-/* AMBIENT DUAL-TONE GLOW */
-.ambient-bg {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(circle at 12% 15%, rgba(99, 102, 241, 0.13) 0%, transparent 45%),
-    radial-gradient(circle at 88% 85%, rgba(236, 72, 153, 0.11) 0%, transparent 45%);
-}
-
 .screen {
-  position: relative;
-  z-index: 1;
   height: 100dvh;
   width: 100%;
   display: flex;
@@ -61,12 +47,10 @@ body {
 
 .login-card {
   background: var(--bg-surface);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--border-subtle);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 24px 50px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.65);
   padding: 30px 24px 24px;
   border-radius: 24px;
   width: 100%;
@@ -119,28 +103,26 @@ body {
   font-weight: 600;
   font-size: 14px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: all 0.18s ease;
 }
 
 #user-abhi.active {
-  background: linear-gradient(135deg, #4f46e5, #6366f1);
+  background: var(--abhi-solid);
   color: #fff;
-  border-color: rgba(129, 140, 248, 0.5);
-  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.35);
+  border-color: var(--abhi-solid);
 }
 
 #user-pratishtha.active {
-  background: linear-gradient(135deg, #db2777, #ec4899);
+  background: var(--pratishtha-solid);
   color: #fff;
-  border-color: rgba(244, 114, 182, 0.5);
-  box-shadow: 0 6px 20px rgba(236, 72, 153, 0.35);
+  border-color: var(--pratishtha-solid);
 }
 
 #pin-input {
   padding: 13px;
   border-radius: 14px;
   border: 1px solid var(--border-subtle);
-  background: rgba(9, 11, 16, 0.7);
+  background: #0d1017;
   color: #fff;
   font-size: 18px;
   text-align: center;
@@ -150,19 +132,18 @@ body {
 }
 
 #pin-input:focus {
-  border-color: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 .primary-btn {
   padding: 13px;
   border-radius: 14px;
   border: none;
-  background: var(--dual-gradient);
+  background: var(--accent-solid);
   color: #fff;
   font-weight: 600;
   font-size: 15px;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(139, 92, 246, 0.28);
   transition: transform 0.12s ease, opacity 0.2s ease;
 }
 
@@ -200,14 +181,14 @@ body {
 }
 .dot.online {
   background: var(--green);
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.8);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.75);
   animation: pulseDot 2.4s infinite ease-in-out;
 }
 .dot.offline { background: #4b5267; }
 
 @keyframes pulseDot {
-  0%, 100% { box-shadow: 0 0 6px rgba(16, 185, 129, 0.6); }
-  50% { box-shadow: 0 0 14px rgba(16, 185, 129, 1); }
+  0%, 100% { box-shadow: 0 0 6px rgba(16, 185, 129, 0.55); }
+  50% { box-shadow: 0 0 14px rgba(16, 185, 129, 0.95); }
 }
 
 .partner-name {
@@ -244,9 +225,7 @@ body {
 
 /* PINNED BANNER */
 .pinned-bar {
-  background: rgba(14, 17, 25, 0.65);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: #0e1119;
   border-bottom: 1px solid var(--border-subtle);
   padding: 7px 14px;
   font-size: 12.5px;
@@ -280,15 +259,15 @@ body {
   cursor: pointer;
 }
 .mini-btn.accent {
-  background: var(--dual-gradient);
-  border: none;
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
   color: #fff;
 }
 
 .pinned-editor { display: flex; gap: 6px; margin-top: 8px; }
 .pinned-editor input {
   flex: 1;
-  background: rgba(9, 11, 16, 0.85);
+  background: #090b10;
   border: 1px solid var(--border-subtle);
   color: #fff;
   padding: 7px 11px;
@@ -328,7 +307,7 @@ body {
   content: "";
   flex: 1;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(244, 63, 94, 0.5), transparent);
+  background: rgba(244, 63, 94, 0.45);
 }
 .unread-divider span { padding: 0 10px; }
 
@@ -350,7 +329,7 @@ body {
 .msg-row.first-in-group {
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.035);
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
 }
 
 .msg-row:active, .msg-row.selected {
@@ -380,7 +359,7 @@ body {
   font-size: 12px;
   color: var(--text-muted);
   background: rgba(255, 255, 255, 0.03);
-  border-left: 2px solid rgba(139, 92, 246, 0.7);
+  border-left: 2px solid #6366f1;
   border-radius: 0 8px 8px 0;
   padding: 4px 8px;
   margin-bottom: 5px;
@@ -425,7 +404,7 @@ body {
 }
 .reaction-pill:active { transform: scale(0.92); }
 .reaction-pill.mine {
-  background: rgba(99, 102, 241, 0.2);
+  background: rgba(79, 70, 229, 0.22);
   border-color: rgba(129, 140, 248, 0.55);
 }
 
@@ -443,9 +422,7 @@ body {
   display: flex;
   align-items: center;
   gap: 3px;
-  background: rgba(15, 18, 26, 0.94);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: #12151f;
   border: 1px solid var(--border-glow);
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.55);
   border-radius: 999px;
@@ -494,8 +471,6 @@ body {
 .context-bar {
   margin: 0 10px;
   background: var(--bg-elevated);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-subtle);
   border-bottom: none;
   border-radius: 16px 16px 0 0;
@@ -520,8 +495,6 @@ body {
 
 .composer {
   background: var(--bg-elevated);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-subtle);
   border-radius: 24px;
   padding: 5px 6px;
@@ -551,10 +524,9 @@ body {
 }
 
 .send-btn {
-  background: var(--dual-gradient);
+  background: var(--accent-solid);
   color: #fff;
   font-size: 14px;
-  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.35);
 }
 
 .attach-btn:active, .send-btn:active { transform: scale(0.92); }
