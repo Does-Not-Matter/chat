@@ -56,6 +56,7 @@ let initialLoadDone = false;
 const loginScreen = document.getElementById("login-screen");
 const appScreen = document.getElementById("app-screen");
 const pinInput = document.getElementById("pin-input");
+const loginBtn = document.getElementById("login-btn");
 const loginError = document.getElementById("login-error");
 const messagesContainer = document.getElementById("messages-container");
 const msgInput = document.getElementById("msg-input");
@@ -77,20 +78,43 @@ document.querySelectorAll(".user-btn").forEach((btn) => {
   });
 });
 
-document.getElementById("login-btn").addEventListener("click", () => {
-  const pin = pinInput.value.trim();
-  if (pin.length < 4) {
-    loginError.textContent = "PIN must be at least 4 characters.";
+async function verifyAndEnter(user, pin) {
+  if (!pin) {
+    loginError.textContent = "Enter the PIN.";
     return;
   }
-  roomPin = pin;
-  localStorage.setItem("c4t_user", me);
-  localStorage.setItem("c4t_pin", roomPin);
-  startChat();
+
+  loginBtn.disabled = true;
+  loginBtn.textContent = "Checking...";
+  loginError.textContent = "";
+
+  try {
+    // Firebase Rules reject this read immediately if the PIN doesn't match
+    await get(ref(db, `chats/${pin}/pinned`));
+    me = user;
+    roomPin = pin;
+    localStorage.setItem("c4t_user", me);
+    localStorage.setItem("c4t_pin", roomPin);
+    startChat();
+  } catch (_) {
+    localStorage.removeItem("c4t_pin");
+    loginError.textContent = "Incorrect PIN.";
+  } finally {
+    loginBtn.disabled = false;
+    loginBtn.textContent = "Enter Chat";
+  }
+}
+
+loginBtn.addEventListener("click", () => {
+  verifyAndEnter(me, pinInput.value.trim());
+});
+
+pinInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") verifyAndEnter(me, pinInput.value.trim());
 });
 
 if (roomPin && me) {
-  startChat();
+  verifyAndEnter(me, roomPin);
 }
 
 function startChat() {
@@ -225,7 +249,6 @@ function setupMessagesStream() {
     initialLoadDone = true;
   });
 
-  // Live updates for edits/reactions on scrolled-up older messages
   onChildChanged(msgsRef, (snap) => {
     if (allMsgs.has(snap.key)) {
       allMsgs.set(snap.key, { id: snap.key, ...snap.val() });
@@ -233,7 +256,6 @@ function setupMessagesStream() {
     }
   });
 
-  // Live removal if an older message is deleted
   onChildRemoved(msgsRef, (snap) => {
     if (allMsgs.has(snap.key)) {
       allMsgs.delete(snap.key);
@@ -241,7 +263,6 @@ function setupMessagesStream() {
     }
   });
 
-  // Load older batches sequentially when scrolling near top
   messagesContainer.addEventListener("scroll", () => {
     if (messagesContainer.scrollTop <= 60 && !isLoadingHistory && hasMoreHistory) {
       loadOlderMessages();
@@ -255,7 +276,7 @@ async function loadOlderMessages() {
 
   isLoadingHistory = true;
   const oldestId = sorted[0].id;
-  renderMessages(); // Shows "Loading older messages..." indicator
+  renderMessages();
 
   const prevScrollHeight = messagesContainer.scrollHeight;
   const prevScrollTop = messagesContainer.scrollTop;
@@ -294,7 +315,6 @@ function renderMessages(opts = {}) {
   const msgs = getSortedMessages();
   messagesContainer.innerHTML = "";
 
-  // Top history status indicator
   if (msgs.length > 0) {
     const statusEl = document.createElement("div");
     statusEl.className = "history-status";
@@ -374,7 +394,6 @@ function renderMessages(opts = {}) {
 
     row.innerHTML = html;
 
-    // Swipe right to reply
     let startX = 0;
     row.addEventListener("touchstart", (e) => { startX = e.touches[0].clientX; }, { passive: true });
     row.addEventListener("touchmove", (e) => {
@@ -387,7 +406,6 @@ function renderMessages(opts = {}) {
       if (dx > 55) triggerReply(msg);
     });
 
-    // Tap handlers
     row.addEventListener("click", (e) => {
       const pill = e.target.closest(".reaction-pill");
       if (pill) {
@@ -415,7 +433,6 @@ function renderMessages(opts = {}) {
     messagesContainer.appendChild(row);
   });
 
-  // Seen Marker under your last message
   const lastMsg = msgs[msgs.length - 1];
   if (lastMsg && lastMsg.sender === me && (partnerPresence.lastReadTs || 0) >= lastMsg.ts) {
     const seen = document.createElement("div");
@@ -424,7 +441,6 @@ function renderMessages(opts = {}) {
     messagesContainer.appendChild(seen);
   }
 
-  // Maintain exact scroll position when older history loads
   if (preserveScroll) {
     const newScrollHeight = messagesContainer.scrollHeight;
     messagesContainer.scrollTop = prevScrollTop + (newScrollHeight - prevScrollHeight);
@@ -561,7 +577,6 @@ async function sendMessage() {
 
   await push(ref(db, `chats/${roomPin}/messages`), payload);
 
-  // Trigger Push Notification via Cloudflare Worker
   if (partnerToken && WORKER_URL.startsWith("http")) {
     fetch(WORKER_URL, {
       method: "POST",
