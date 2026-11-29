@@ -11,8 +11,31 @@ firebase.initializeApp({
   appId: "1:265330573704:web:6df3b692c2c33a9dfefa3d"
 });
 
+const CACHE_NAME = "chat4two-v1";
+
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(clients.claim()));
+
+// Always fetch newest HTML/CSS/JS from network, bypassing Chrome's disk cache
+self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") return;
+  if (event.request.cache === "only-if-cached" && event.request.mode !== "same-origin") return;
+
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
+  event.respondWith(
+    fetch(event.request.url, { cache: "no-store" })
+      .then((res) => {
+        if (res && res.status === 200) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request))
+  );
+});
 
 const messaging = firebase.messaging();
 
