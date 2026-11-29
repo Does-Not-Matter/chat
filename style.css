@@ -227,60 +227,7 @@ body {
 }
 .icon-btn:active { background: rgba(255, 255, 255, 0.1); }
 
-/* PINNED BANNER */
-.pinned-bar {
-  background: #0e1119;
-  border-bottom: 1px solid var(--border-subtle);
-  padding: 7px 14px;
-  font-size: 12.5px;
-  flex-shrink: 0;
-}
-.pinned-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.pinned-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  background: none;
-  border: none;
-  color: #cbd5e1;
-  text-align: left;
-  flex: 1;
-  overflow: hidden;
-  cursor: pointer;
-}
-.pin-icon { font-size: 12px; opacity: 0.85; }
-.pinned-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pinned-bar.expanded .pinned-text { white-space: normal; word-break: break-word; }
-
-.mini-btn {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.mini-btn.accent {
-  background: var(--accent-solid);
-  border-color: var(--accent-solid);
-  color: #fff;
-}
-
-.pinned-editor { display: flex; gap: 6px; margin-top: 8px; }
-.pinned-editor input {
-  flex: 1;
-  background: #090b10;
-  border: 1px solid var(--border-subtle);
-  color: #fff;
-  padding: 7px 11px;
-  border-radius: 10px;
-  font-size: 13px;
-  outline: none;
-}
-
-/* MESSAGES */
+/* MESSAGES & AMBIENT SCROLLBAR */
 .messages {
   flex: 1;
   overflow-y: auto;
@@ -288,6 +235,29 @@ body {
   display: flex;
   flex-direction: column;
   scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+.messages::-webkit-scrollbar,
+#msg-input::-webkit-scrollbar {
+  width: 6px;
+}
+
+.messages::-webkit-scrollbar-track,
+#msg-input::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.messages::-webkit-scrollbar-thumb,
+#msg-input::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.11);
+  border-radius: 999px;
+}
+
+.messages::-webkit-scrollbar-thumb:hover,
+#msg-input::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .history-status {
@@ -547,6 +517,8 @@ body {
   max-height: 110px;
   resize: none;
   outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
 }
 
 #msg-input::placeholder {
