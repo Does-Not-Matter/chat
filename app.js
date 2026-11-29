@@ -21,7 +21,7 @@ const WORKER_URL = "https://chat-push.abhishekbosegd.workers.dev/";
 // =======================================
 
 const USERS = {
-  abhi: { name: "Abhi", color: "#7983f5" },
+  abhi: { name: "Abhi", color: "#808cf8" },
   pratishtha: { name: "Pratishtha", color: "#f472b6" }
 };
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
@@ -38,6 +38,7 @@ let roomPin = localStorage.getItem("c4t_pin") || "";
 let partner = me === "abhi" ? "pratishtha" : "abhi";
 let partnerPresence = {};
 let partnerToken = null;
+let avatars = {};
 let unreadCutoffTs = null;
 let unreadDismissTimer = null;
 let latestMsgTs = 0;
@@ -61,6 +62,7 @@ const loginBtn = document.getElementById("login-btn");
 const loginError = document.getElementById("login-error");
 const messagesContainer = document.getElementById("messages-container");
 const msgInput = document.getElementById("msg-input");
+const avatarInput = document.getElementById("avatar-input");
 
 const isStandaloneApp = () =>
   window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
@@ -146,6 +148,7 @@ async function startChat() {
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
   await setupPresence();
+  setupAvatars();
   setupMessagesStream();
 
   if (isStandaloneApp()) {
@@ -214,6 +217,38 @@ async function setupPresence() {
 
   onValue(ref(db, `chats/${roomPin}/tokens/${partner}`), (snap) => {
     partnerToken = snap.val();
+  });
+}
+
+// Profile Pictures Sync & Upload
+function setupAvatars() {
+  onValue(ref(db, `chats/${roomPin}/avatars`), (snap) => {
+    avatars = snap.val() || {};
+    renderMessages();
+  });
+
+  avatarInput.addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 160;
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        canvas.getContext("2d").drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const base64Avatar = canvas.toDataURL("image/jpeg", 0.82);
+        set(ref(db, `chats/${roomPin}/avatars/${me}`), base64Avatar);
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+    avatarInput.value = "";
   });
 }
 
@@ -331,6 +366,19 @@ function getSortedMessages() {
   return Array.from(allMsgs.values()).sort((a, b) => a.id.localeCompare(b.id));
 }
 
+function renderAvatarHtml(sender) {
+  const userInfo = USERS[sender] || { name: sender, color: "#5865f2" };
+  const isMe = sender === me;
+  const mineClass = isMe ? "mine" : "";
+  const titleAttr = isMe ? 'title="Tap to change profile picture"' : "";
+
+  if (avatars[sender]) {
+    return `<img class="msg-avatar ${mineClass}" src="${avatars[sender]}" alt="${userInfo.name}" ${titleAttr} />`;
+  }
+  const initial = userInfo.name.charAt(0).toUpperCase();
+  return `<div class="msg-avatar ${mineClass}" style="background:${userInfo.color}" ${titleAttr}>${initial}</div>`;
+}
+
 function renderMessages(opts = {}) {
   const { forceBottom = false, preserveScroll = false, prevScrollHeight = 0, prevScrollTop = 0 } = opts;
   const currentScrollTop = messagesContainer.scrollTop;
@@ -378,24 +426,37 @@ function renderMessages(opts = {}) {
     const row = document.createElement("div");
     row.className = `msg-row ${isGrouped ? "" : "first-in-group"} ${selectedMsgId === msg.id ? "selected" : ""}`;
 
-    let html = "";
+    let replyHtml = "";
     if (msg.replyTo) {
-      html += `<div class="reply-snippet">↳ <b>${USERS[msg.replyTo.sender]?.name || ""}:</b> ${escapeHtml(msg.replyTo.text)}</div>`;
-    }
-    if (!isGrouped) {
-      html += `
-        <div class="msg-header">
-          <span class="msg-author" style="color:${USERS[msg.sender]?.color || "#fff"}">${USERS[msg.sender]?.name || msg.sender}</span>
-          <span class="msg-time">${formatTime(msg.ts)}</span>
+      const replyUser = USERS[msg.replyTo.sender];
+      replyHtml = `
+        <div class="reply-context-row">
+          <span class="reply-spine"></span>
+          <span class="reply-author" style="color:${replyUser?.color || "#dbdee1"}">${replyUser?.name || ""}</span>
+          <span class="reply-preview-text">${escapeHtml(msg.replyTo.text)}</span>
         </div>`;
     }
-    if (msg.text) {
-      html += `<div class="msg-body">${linkify(escapeHtml(msg.text))}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>`;
-    }
-    if (msg.image) {
-      html += `<img class="msg-img" src="${msg.image}" alt="Attachment" loading="lazy" />`;
-    }
 
+    const avatarColHtml = !isGrouped
+      ? renderAvatarHtml(msg.sender)
+      : `<span class="msg-gutter-time">${formatShortTime(msg.ts)}</span>`;
+
+    const headerHtml = !isGrouped
+      ? `<div class="msg-header">
+           <span class="msg-author" style="color:${USERS[msg.sender]?.color || "#f2f3f5"}">${USERS[msg.sender]?.name || msg.sender}</span>
+           <span class="msg-time">${formatTime(msg.ts)}</span>
+         </div>`
+      : "";
+
+    const bodyHtml = msg.text
+      ? `<div class="msg-body">${linkify(escapeHtml(msg.text))}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>`
+      : "";
+
+    const imgHtml = msg.image
+      ? `<img class="msg-img" src="${msg.image}" alt="Attachment" loading="lazy" />`
+      : "";
+
+    let reactionsHtml = "";
     if (msg.reactions) {
       let pills = "";
       for (const [emoji, usersObj] of Object.entries(msg.reactions)) {
@@ -405,58 +466,104 @@ function renderMessages(opts = {}) {
           pills += `<button type="button" class="reaction-pill ${mine}" data-emoji="${emoji}">${emoji} ${count}</button>`;
         }
       }
-      if (pills) html += `<div class="reactions-row">${pills}</div>`;
+      if (pills) reactionsHtml = `<div class="reactions-row">${pills}</div>`;
     }
 
-    // Action Bar (rendered on all rows; CSS shows on hover for desktop, tap for touch)
     const emojiBtns = QUICK_EMOJIS.map((e) => `<button type="button" data-act="react" data-emoji="${e}">${e}</button>`).join("");
     const ownBtns = msg.sender === me
       ? `${msg.text ? '<button type="button" data-act="edit">Edit</button>' : ""}<button type="button" class="del-btn" data-act="delete">Delete</button>`
       : "";
-    html += `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
+    const actionBarHtml = `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
 
-    row.innerHTML = html;
+    row.innerHTML = `
+      <div class="swipe-reply-badge" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 17 4 12 9 7"></polyline>
+          <path d="M20 18v-2a4 4 0 0 0-4-4H4"></path>
+        </svg>
+      </div>
+      <div class="msg-slide-wrap">
+        ${replyHtml}
+        <div class="msg-main">
+          <div class="msg-avatar-col">${avatarColHtml}</div>
+          <div class="msg-content-col">
+            ${headerHtml}
+            ${bodyHtml}
+            ${imgHtml}
+            ${reactionsHtml}
+            ${actionBarHtml}
+          </div>
+        </div>
+      </div>
+    `;
 
-    // Weighted slide-to-reply (ignores vertical scrolls, requires deliberate 88px horizontal swipe)
+    const slideWrap = row.querySelector(".msg-slide-wrap");
+    const replyBadge = row.querySelector(".swipe-reply-badge");
+
+    // Right-to-left slide-to-reply with incoming arrow from right edge
     let startX = 0;
     let startY = 0;
     let isSwiping = false;
     let swipeCancelled = false;
+    let wasReady = false;
 
     row.addEventListener("touchstart", (e) => {
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       isSwiping = false;
       swipeCancelled = false;
-      row.style.transition = "background 0.15s ease";
+      wasReady = false;
+      slideWrap.style.transition = "none";
+      replyBadge.style.transition = "background 0.15s ease, color 0.15s ease, border-color 0.15s ease";
     }, { passive: true });
 
     row.addEventListener("touchmove", (e) => {
       if (swipeCancelled) return;
-      const dx = e.touches[0].clientX - startX;
+      const dx = e.touches[0].clientX - startX; // negative when swiping right-to-left
       const dy = Math.abs(e.touches[0].clientY - startY);
 
       if (!isSwiping) {
-        if (dy > 12 && dy > dx) {
+        if (dy > 12 && dy > Math.abs(dx)) {
           swipeCancelled = true;
           return;
         }
-        if (dx > 18 && dx > dy * 1.4) {
+        if (dx < -16 && Math.abs(dx) > dy * 1.4) {
           isSwiping = true;
         }
       }
 
-      if (isSwiping && dx > 18) {
-        const dampedDx = Math.min((dx - 18) * 0.72, 72);
-        row.style.transform = `translateX(${dampedDx}px)`;
+      if (isSwiping && dx < -16) {
+        const pull = Math.abs(dx + 16);
+        const dampedLeft = Math.min(pull * 0.68, 66);
+        const progress = Math.min(pull / 68, 1);
+
+        slideWrap.style.transform = `translateX(-${dampedLeft}px)`;
+        const badgeShift = 26 * (1 - progress);
+        const badgeScale = 0.65 + 0.35 * progress;
+        replyBadge.style.opacity = String(progress);
+        replyBadge.style.transform = `translateY(-50%) translateX(${badgeShift}px) scale(${badgeScale})`;
+
+        const isReady = dx <= -84;
+        if (isReady && !wasReady) {
+          replyBadge.classList.add("ready");
+          if (navigator.vibrate) navigator.vibrate(10);
+        } else if (!isReady && wasReady) {
+          replyBadge.classList.remove("ready");
+        }
+        wasReady = isReady;
       }
     }, { passive: true });
 
     row.addEventListener("touchend", (e) => {
       const dx = e.changedTouches[0].clientX - startX;
-      row.style.transition = "";
-      row.style.transform = "";
-      if (isSwiping && dx >= 88) {
+      slideWrap.style.transition = "transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1)";
+      replyBadge.style.transition = "all 0.2s ease";
+      slideWrap.style.transform = "";
+      replyBadge.style.opacity = "0";
+      replyBadge.style.transform = "translateY(-50%) translateX(26px) scale(0.65)";
+      replyBadge.classList.remove("ready");
+
+      if (isSwiping && dx <= -84) {
         triggerReply(msg);
       }
       isSwiping = false;
@@ -464,12 +571,20 @@ function renderMessages(opts = {}) {
 
     // Click / Tap handlers
     row.addEventListener("click", (e) => {
+      // Tap/click your own avatar to upload or change profile picture
+      if (e.target.closest(".msg-avatar.mine")) {
+        e.stopPropagation();
+        avatarInput.click();
+        return;
+      }
+
       const pill = e.target.closest(".reaction-pill");
       if (pill) {
         e.stopPropagation();
         toggleReaction(msg, pill.dataset.emoji);
         return;
       }
+
       const actBtn = e.target.closest("[data-act]");
       if (actBtn) {
         e.stopPropagation();
@@ -482,9 +597,9 @@ function renderMessages(opts = {}) {
         renderMessages();
         return;
       }
+
       if (e.target.tagName === "A") return;
 
-      // On touch screens, tapping toggles the action pill; on desktop, hover handles it
       if (!isHoverDevice()) {
         selectedMsgId = selectedMsgId === msg.id ? null : msg.id;
         renderMessages();
@@ -693,4 +808,9 @@ function formatTime(ts) {
   return d.toDateString() === now.toDateString()
     ? timeStr
     : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${timeStr}`;
+}
+
+function formatShortTime(ts) {
+  if (!ts) return "";
+  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
