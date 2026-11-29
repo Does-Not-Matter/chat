@@ -48,8 +48,9 @@ let editingMsgId = null;
 let pendingImageBase64 = null;
 let typingTimeout = null;
 
-// Pagination & Message Store
+// Pagination, Message Store & Incremental DOM Registry
 const allMsgs = new Map();
+const rowNodes = new Map();
 let isLoadingHistory = false;
 let hasMoreHistory = true;
 let initialLoadDone = false;
@@ -63,6 +64,21 @@ const loginError = document.getElementById("login-error");
 const messagesContainer = document.getElementById("messages-container");
 const msgInput = document.getElementById("msg-input");
 const avatarInput = document.getElementById("avatar-input");
+
+// Persistent structural nodes inside messagesContainer
+const historyStatusEl = document.createElement("div");
+historyStatusEl.className = "history-status hidden";
+
+const unreadDividerEl = document.createElement("div");
+unreadDividerEl.className = "unread-divider hidden";
+unreadDividerEl.innerHTML = "<span>NEW MESSAGES</span>";
+
+const seenTagEl = document.createElement("div");
+seenTagEl.className = "seen-tag hidden";
+seenTagEl.textContent = "Seen";
+
+messagesContainer.appendChild(historyStatusEl);
+messagesContainer.appendChild(seenTagEl);
 
 const isStandaloneApp = () =>
   window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
@@ -213,6 +229,8 @@ async function setupPresence() {
     } else {
       typingBar.classList.add("hidden");
     }
+
+    updateSeenTag();
   });
 
   onValue(ref(db, `chats/${roomPin}/tokens/${partner}`), (snap) => {
@@ -275,9 +293,15 @@ function scheduleUnreadDismiss() {
 
 function dismissUnreadBar() {
   clearTimeout(unreadDismissTimer);
-  if (unreadCutoffTs !== null) {
-    unreadCutoffTs = null;
-    renderMessages();
+  if (unreadCutoffTs === null) return;
+
+  unreadCutoffTs = null;
+  if (!unreadDividerEl.classList.contains("hidden")) {
+    unreadDividerEl.classList.add("dismissing");
+    setTimeout(() => {
+      unreadDividerEl.classList.add("hidden");
+      unreadDividerEl.classList.remove("dismissing");
+    }, 280);
   }
 }
 
@@ -291,7 +315,11 @@ function setupMessagesStream() {
       hasMoreHistory = false;
     }
 
+    const addedIds = new Set();
     snap.forEach((child) => {
+      if (!allMsgs.has(child.key) && initialLoadDone) {
+        addedIds.add(child.key);
+      }
       allMsgs.set(child.key, { id: child.key, ...child.val() });
     });
 
@@ -301,7 +329,11 @@ function setupMessagesStream() {
       markAsRead();
     }
 
-    renderMessages({ forceBottom: !initialLoadDone });
+    renderMessages({
+      forceBottom: !initialLoadDone,
+      smoothScroll: initialLoadDone && addedIds.size > 0,
+      addedIds
+    });
     scheduleUnreadDismiss();
     initialLoadDone = true;
   });
@@ -336,7 +368,7 @@ async function loadOlderMessages() {
 
   isLoadingHistory = true;
   const oldestId = sorted[0].id;
-  renderMessages();
+  updateHistoryStatus(sorted.length);
 
   const prevScrollHeight = messagesContainer.scrollHeight;
   const prevScrollTop = messagesContainer.scrollTop;
@@ -358,7 +390,7 @@ async function loadOlderMessages() {
     renderMessages({ preserveScroll: true, prevScrollHeight, prevScrollTop });
   } catch (_) {
     isLoadingHistory = false;
-    renderMessages();
+    updateHistoryStatus(sorted.length);
   }
 }
 
@@ -388,43 +420,305 @@ function renderReplyAvatarHtml(sender) {
   return `<span class="reply-avatar" style="background:${userInfo.color}">${initial}</span>`;
 }
 
-function renderMessages(opts = {}) {
-  const { forceBottom = false, preserveScroll = false, prevScrollHeight = 0, prevScrollTop = 0 } = opts;
-  const currentScrollTop = messagesContainer.scrollTop;
-  const nearBottom = isNearBottom();
+function buildRowSignature(msg, isGrouped) {
+  return JSON.stringify({
+    g: isGrouped,
+    s: msg.sender,
+    t: msg.text || "",
+    e: !!msg.edited,
+    i: msg.image || "",
+    r: msg.replyTo || null,
+    rx: msg.reactions || null,
+    av: avatars[msg.sender] || "",
+    rav: msg.replyTo ? (avatars[msg.replyTo.sender] || "") : ""
+  });
+}
 
-  const msgs = getSortedMessages();
-  messagesContainer.innerHTML = "";
+function populateRowContent(row, msg, isGrouped) {
+  // Preserve already-decoded attachment <img> element if image URL didn't change
+  const existingImg = row.querySelector(".msg-img");
+  const keepExistingImg = existingImg && msg.image && existingImg.getAttribute("src") === msg.image;
 
-  if (msgs.length > 0) {
-    const statusEl = document.createElement("div");
-    statusEl.className = "history-status";
-    if (isLoadingHistory) {
-      statusEl.textContent = "Loading older messages...";
-    } else if (!hasMoreHistory) {
-      statusEl.textContent = "Beginning of chat history";
-    } else {
-      statusEl.textContent = "Scroll up for older messages";
-    }
-    messagesContainer.appendChild(statusEl);
+  let replyHtml = "";
+  if (msg.replyTo) {
+    const replyUser = USERS[msg.replyTo.sender];
+    replyHtml = `
+      <div class="reply-context-row">
+        <span class="reply-spine"></span>
+        ${renderReplyAvatarHtml(msg.replyTo.sender)}
+        <span class="reply-author">${replyUser?.name || ""}</span>
+        <span class="reply-preview-text">${escapeHtml(msg.replyTo.text)}</span>
+      </div>`;
   }
 
-  let unreadInserted = false;
+  const avatarColHtml = !isGrouped
+    ? renderAvatarHtml(msg.sender)
+    : `<span class="msg-gutter-time">${formatShortTime(msg.ts)}</span>`;
 
-  msgs.forEach((msg, idx) => {
-    if (
-      !unreadInserted &&
-      unreadCutoffTs !== null &&
-      msg.sender !== me &&
-      msg.ts > unreadCutoffTs
-    ) {
-      unreadInserted = true;
-      const div = document.createElement("div");
-      div.className = "unread-divider";
-      div.innerHTML = "<span>NEW MESSAGES</span>";
-      messagesContainer.appendChild(div);
+  const headerHtml = !isGrouped
+    ? `<div class="msg-header">
+         <span class="msg-author">${USERS[msg.sender]?.name || msg.sender}</span>
+         <span class="msg-time">${formatTime(msg.ts)}</span>
+       </div>`
+    : "";
+
+  const bodyHtml = msg.text
+    ? `<div class="msg-body">${linkify(escapeHtml(msg.text))}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>`
+    : "";
+
+  const imgPlaceholder = msg.image ? `<div class="msg-img-slot"></div>` : "";
+
+  let reactionsHtml = "";
+  if (msg.reactions) {
+    let pills = "";
+    for (const [emoji, usersObj] of Object.entries(msg.reactions)) {
+      const count = Object.keys(usersObj || {}).length;
+      if (count > 0) {
+        const mine = usersObj[me] ? "mine" : "";
+        pills += `<button type="button" class="reaction-pill ${mine}" data-emoji="${emoji}">${emoji} ${count}</button>`;
+      }
+    }
+    if (pills) reactionsHtml = `<div class="reactions-row">${pills}</div>`;
+  }
+
+  const emojiBtns = QUICK_EMOJIS.map((e) => `<button type="button" data-act="react" data-emoji="${e}">${e}</button>`).join("");
+  const ownBtns = msg.sender === me
+    ? `${msg.text ? '<button type="button" data-act="edit">Edit</button>' : ""}<button type="button" class="del-btn" data-act="delete">Delete</button>`
+    : "";
+  const actionBarHtml = `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
+
+  row.innerHTML = `
+    <div class="swipe-reply-badge" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="9 17 4 12 9 7"></polyline>
+        <path d="M20 18v-2a4 4 0 0 0-4-4H4"></path>
+      </svg>
+    </div>
+    <div class="msg-slide-wrap">
+      ${replyHtml}
+      <div class="msg-main">
+        <div class="msg-avatar-col">${avatarColHtml}</div>
+        <div class="msg-content-col">
+          ${headerHtml}
+          ${bodyHtml}
+          ${imgPlaceholder}
+          ${reactionsHtml}
+          ${actionBarHtml}
+        </div>
+      </div>
+    </div>
+  `;
+
+  if (msg.image) {
+    const slot = row.querySelector(".msg-img-slot");
+    if (keepExistingImg) {
+      slot.replaceWith(existingImg);
+    } else {
+      const imgEl = document.createElement("img");
+      imgEl.className = "msg-img";
+      imgEl.src = msg.image;
+      imgEl.alt = "Attachment";
+      imgEl.loading = "lazy";
+      slot.replaceWith(imgEl);
+    }
+  }
+}
+
+function createMessageRow(msgId) {
+  const row = document.createElement("div");
+  row.className = "msg-row";
+  row.dataset.msgId = msgId;
+
+  // Right-to-left slide-to-reply
+  let startX = 0;
+  let startY = 0;
+  let isSwiping = false;
+  let swipeCancelled = false;
+  let wasReady = false;
+
+  row.addEventListener("touchstart", (e) => {
+    const slideWrap = row.querySelector(".msg-slide-wrap");
+    const replyBadge = row.querySelector(".swipe-reply-badge");
+    if (!slideWrap || !replyBadge) return;
+
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    isSwiping = false;
+    swipeCancelled = false;
+    wasReady = false;
+    slideWrap.style.transition = "none";
+    replyBadge.style.transition = "background 0.15s ease, color 0.15s ease, border-color 0.15s ease";
+  }, { passive: true });
+
+  row.addEventListener("touchmove", (e) => {
+    if (swipeCancelled) return;
+    const slideWrap = row.querySelector(".msg-slide-wrap");
+    const replyBadge = row.querySelector(".swipe-reply-badge");
+    if (!slideWrap || !replyBadge) return;
+
+    const dx = e.touches[0].clientX - startX;
+    const dy = Math.abs(e.touches[0].clientY - startY);
+
+    if (!isSwiping) {
+      if (dy > 12 && dy > Math.abs(dx)) {
+        swipeCancelled = true;
+        return;
+      }
+      if (dx < -16 && Math.abs(dx) > dy * 1.4) {
+        isSwiping = true;
+      }
     }
 
+    if (isSwiping && dx < -16) {
+      const pull = Math.abs(dx + 16);
+      const dampedLeft = Math.min(pull * 0.68, 66);
+      const progress = Math.min(pull / 68, 1);
+
+      slideWrap.style.transform = `translateX(-${dampedLeft}px)`;
+      const badgeShift = 26 * (1 - progress);
+      const badgeScale = 0.65 + 0.35 * progress;
+      replyBadge.style.opacity = String(progress);
+      replyBadge.style.transform = `translateY(-50%) translateX(${badgeShift}px) scale(${badgeScale})`;
+
+      const isReady = dx <= -84;
+      if (isReady && !wasReady) {
+        replyBadge.classList.add("ready");
+        if (navigator.vibrate) navigator.vibrate(10);
+      } else if (!isReady && wasReady) {
+        replyBadge.classList.remove("ready");
+      }
+      wasReady = isReady;
+    }
+  }, { passive: true });
+
+  row.addEventListener("touchend", (e) => {
+    const slideWrap = row.querySelector(".msg-slide-wrap");
+    const replyBadge = row.querySelector(".swipe-reply-badge");
+    if (!slideWrap || !replyBadge) return;
+
+    const dx = e.changedTouches[0].clientX - startX;
+    slideWrap.style.transition = "transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1)";
+    replyBadge.style.transition = "all 0.2s ease";
+    slideWrap.style.transform = "";
+    replyBadge.style.opacity = "0";
+    replyBadge.style.transform = "translateY(-50%) translateX(26px) scale(0.65)";
+    replyBadge.classList.remove("ready");
+
+    const currentMsg = allMsgs.get(msgId);
+    if (isSwiping && dx <= -84 && currentMsg) {
+      triggerReply(currentMsg);
+    }
+    isSwiping = false;
+  });
+
+  // Click / Tap handlers (always read latest message state from allMsgs)
+  row.addEventListener("click", (e) => {
+    const currentMsg = allMsgs.get(msgId);
+    if (!currentMsg) return;
+
+    if (e.target.closest(".msg-avatar.mine")) {
+      e.stopPropagation();
+      avatarInput.click();
+      return;
+    }
+
+    const pill = e.target.closest(".reaction-pill");
+    if (pill) {
+      e.stopPropagation();
+      toggleReaction(currentMsg, pill.dataset.emoji);
+      return;
+    }
+
+    const actBtn = e.target.closest("[data-act]");
+    if (actBtn) {
+      e.stopPropagation();
+      const act = actBtn.dataset.act;
+      if (act === "react") toggleReaction(currentMsg, actBtn.dataset.emoji);
+      if (act === "reply") triggerReply(currentMsg);
+      if (act === "edit") triggerEdit(currentMsg);
+      if (act === "delete") remove(ref(db, `chats/${roomPin}/messages/${currentMsg.id}`));
+      setSelectedRow(null);
+      return;
+    }
+
+    if (e.target.tagName === "A") return;
+
+    if (!isHoverDevice()) {
+      setSelectedRow(selectedMsgId === msgId ? null : msgId);
+    }
+  });
+
+  return row;
+}
+
+function setSelectedRow(nextId) {
+  if (selectedMsgId && rowNodes.has(selectedMsgId)) {
+    rowNodes.get(selectedMsgId).classList.remove("selected");
+  }
+  selectedMsgId = nextId;
+  if (selectedMsgId && rowNodes.has(selectedMsgId)) {
+    rowNodes.get(selectedMsgId).classList.add("selected");
+  }
+}
+
+function updateHistoryStatus(count) {
+  if (count === 0) {
+    historyStatusEl.classList.add("hidden");
+    return;
+  }
+  historyStatusEl.classList.remove("hidden");
+  if (isLoadingHistory) {
+    historyStatusEl.textContent = "Loading older messages...";
+  } else if (!hasMoreHistory) {
+    historyStatusEl.textContent = "Beginning of chat history";
+  } else {
+    historyStatusEl.textContent = "Scroll up for older messages";
+  }
+}
+
+function updateSeenTag() {
+  const sorted = getSortedMessages();
+  const lastMsg = sorted[sorted.length - 1];
+  const shouldShow = lastMsg && lastMsg.sender === me && (partnerPresence.lastReadTs || 0) >= lastMsg.ts;
+
+  if (shouldShow) {
+    seenTagEl.classList.remove("hidden");
+    if (messagesContainer.lastElementChild !== seenTagEl) {
+      messagesContainer.appendChild(seenTagEl);
+    }
+  } else {
+    seenTagEl.classList.add("hidden");
+  }
+}
+
+function renderMessages(opts = {}) {
+  const {
+    forceBottom = false,
+    smoothScroll = false,
+    preserveScroll = false,
+    prevScrollHeight = 0,
+    prevScrollTop = 0,
+    addedIds = new Set()
+  } = opts;
+
+  const currentScrollTop = messagesContainer.scrollTop;
+  const nearBottom = isNearBottom();
+  const msgs = getSortedMessages();
+
+  updateHistoryStatus(msgs.length);
+
+  // Remove deleted message nodes cleanly
+  const activeIds = new Set(msgs.map((m) => m.id));
+  for (const [id, node] of rowNodes.entries()) {
+    if (!activeIds.has(id)) {
+      node.remove();
+      rowNodes.delete(id);
+    }
+  }
+
+  let firstUnreadNode = null;
+
+  msgs.forEach((msg, idx) => {
     const prev = msgs[idx - 1];
     const isGrouped =
       prev &&
@@ -432,205 +726,73 @@ function renderMessages(opts = {}) {
       !msg.replyTo &&
       (msg.ts - prev.ts) < 300000;
 
-    const row = document.createElement("div");
-    row.className = `msg-row ${isGrouped ? "" : "first-in-group"} ${selectedMsgId === msg.id ? "selected" : ""}`;
+    let row = rowNodes.get(msg.id);
+    const isNewNode = !row;
 
-    let replyHtml = "";
-    if (msg.replyTo) {
-      const replyUser = USERS[msg.replyTo.sender];
-      replyHtml = `
-        <div class="reply-context-row">
-          <span class="reply-spine"></span>
-          ${renderReplyAvatarHtml(msg.replyTo.sender)}
-          <span class="reply-author">${replyUser?.name || ""}</span>
-          <span class="reply-preview-text">${escapeHtml(msg.replyTo.text)}</span>
-        </div>`;
+    if (isNewNode) {
+      row = createMessageRow(msg.id);
+      rowNodes.set(msg.id, row);
+      if (addedIds.has(msg.id)) {
+        row.classList.add("msg-enter");
+        row.addEventListener("animationend", () => row.classList.remove("msg-enter"), { once: true });
+      }
     }
 
-    const avatarColHtml = !isGrouped
-      ? renderAvatarHtml(msg.sender)
-      : `<span class="msg-gutter-time">${formatShortTime(msg.ts)}</span>`;
+    row.classList.toggle("first-in-group", !isGrouped);
+    row.classList.toggle("selected", selectedMsgId === msg.id);
 
-    const headerHtml = !isGrouped
-      ? `<div class="msg-header">
-           <span class="msg-author">${USERS[msg.sender]?.name || msg.sender}</span>
-           <span class="msg-time">${formatTime(msg.ts)}</span>
-         </div>`
-      : "";
-
-    const bodyHtml = msg.text
-      ? `<div class="msg-body">${linkify(escapeHtml(msg.text))}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>`
-      : "";
-
-    const imgHtml = msg.image
-      ? `<img class="msg-img" src="${msg.image}" alt="Attachment" loading="lazy" />`
-      : "";
-
-    let reactionsHtml = "";
-    if (msg.reactions) {
-      let pills = "";
-      for (const [emoji, usersObj] of Object.entries(msg.reactions)) {
-        const count = Object.keys(usersObj || {}).length;
-        if (count > 0) {
-          const mine = usersObj[me] ? "mine" : "";
-          pills += `<button type="button" class="reaction-pill ${mine}" data-emoji="${emoji}">${emoji} ${count}</button>`;
-        }
-      }
-      if (pills) reactionsHtml = `<div class="reactions-row">${pills}</div>`;
+    const sig = buildRowSignature(msg, isGrouped);
+    if (row.dataset.sig !== sig) {
+      populateRowContent(row, msg, isGrouped);
+      row.dataset.sig = sig;
     }
 
-    const emojiBtns = QUICK_EMOJIS.map((e) => `<button type="button" data-act="react" data-emoji="${e}">${e}</button>`).join("");
-    const ownBtns = msg.sender === me
-      ? `${msg.text ? '<button type="button" data-act="edit">Edit</button>' : ""}<button type="button" class="del-btn" data-act="delete">Delete</button>`
-      : "";
-    const actionBarHtml = `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
-
-    row.innerHTML = `
-      <div class="swipe-reply-badge" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="9 17 4 12 9 7"></polyline>
-          <path d="M20 18v-2a4 4 0 0 0-4-4H4"></path>
-        </svg>
-      </div>
-      <div class="msg-slide-wrap">
-        ${replyHtml}
-        <div class="msg-main">
-          <div class="msg-avatar-col">${avatarColHtml}</div>
-          <div class="msg-content-col">
-            ${headerHtml}
-            ${bodyHtml}
-            ${imgHtml}
-            ${reactionsHtml}
-            ${actionBarHtml}
-          </div>
-        </div>
-      </div>
-    `;
-
-    const slideWrap = row.querySelector(".msg-slide-wrap");
-    const replyBadge = row.querySelector(".swipe-reply-badge");
-
-    // Right-to-left slide-to-reply with incoming arrow from right edge
-    let startX = 0;
-    let startY = 0;
-    let isSwiping = false;
-    let swipeCancelled = false;
-    let wasReady = false;
-
-    row.addEventListener("touchstart", (e) => {
-      startX = e.touches[0].clientX;
-      startY = e.touches[0].clientY;
-      isSwiping = false;
-      swipeCancelled = false;
-      wasReady = false;
-      slideWrap.style.transition = "none";
-      replyBadge.style.transition = "background 0.15s ease, color 0.15s ease, border-color 0.15s ease";
-    }, { passive: true });
-
-    row.addEventListener("touchmove", (e) => {
-      if (swipeCancelled) return;
-      const dx = e.touches[0].clientX - startX;
-      const dy = Math.abs(e.touches[0].clientY - startY);
-
-      if (!isSwiping) {
-        if (dy > 12 && dy > Math.abs(dx)) {
-          swipeCancelled = true;
-          return;
-        }
-        if (dx < -16 && Math.abs(dx) > dy * 1.4) {
-          isSwiping = true;
-        }
-      }
-
-      if (isSwiping && dx < -16) {
-        const pull = Math.abs(dx + 16);
-        const dampedLeft = Math.min(pull * 0.68, 66);
-        const progress = Math.min(pull / 68, 1);
-
-        slideWrap.style.transform = `translateX(-${dampedLeft}px)`;
-        const badgeShift = 26 * (1 - progress);
-        const badgeScale = 0.65 + 0.35 * progress;
-        replyBadge.style.opacity = String(progress);
-        replyBadge.style.transform = `translateY(-50%) translateX(${badgeShift}px) scale(${badgeScale})`;
-
-        const isReady = dx <= -84;
-        if (isReady && !wasReady) {
-          replyBadge.classList.add("ready");
-          if (navigator.vibrate) navigator.vibrate(10);
-        } else if (!isReady && wasReady) {
-          replyBadge.classList.remove("ready");
-        }
-        wasReady = isReady;
-      }
-    }, { passive: true });
-
-    row.addEventListener("touchend", (e) => {
-      const dx = e.changedTouches[0].clientX - startX;
-      slideWrap.style.transition = "transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1)";
-      replyBadge.style.transition = "all 0.2s ease";
-      slideWrap.style.transform = "";
-      replyBadge.style.opacity = "0";
-      replyBadge.style.transform = "translateY(-50%) translateX(26px) scale(0.65)";
-      replyBadge.classList.remove("ready");
-
-      if (isSwiping && dx <= -84) {
-        triggerReply(msg);
-      }
-      isSwiping = false;
-    });
-
-    // Click / Tap handlers
-    row.addEventListener("click", (e) => {
-      if (e.target.closest(".msg-avatar.mine")) {
-        e.stopPropagation();
-        avatarInput.click();
-        return;
-      }
-
-      const pill = e.target.closest(".reaction-pill");
-      if (pill) {
-        e.stopPropagation();
-        toggleReaction(msg, pill.dataset.emoji);
-        return;
-      }
-
-      const actBtn = e.target.closest("[data-act]");
-      if (actBtn) {
-        e.stopPropagation();
-        const act = actBtn.dataset.act;
-        if (act === "react") toggleReaction(msg, actBtn.dataset.emoji);
-        if (act === "reply") triggerReply(msg);
-        if (act === "edit") triggerEdit(msg);
-        if (act === "delete") remove(ref(db, `chats/${roomPin}/messages/${msg.id}`));
-        selectedMsgId = null;
-        renderMessages();
-        return;
-      }
-
-      if (e.target.tagName === "A") return;
-
-      if (!isHoverDevice()) {
-        selectedMsgId = selectedMsgId === msg.id ? null : msg.id;
-        renderMessages();
-      }
-    });
-
-    messagesContainer.appendChild(row);
+    if (
+      !firstUnreadNode &&
+      unreadCutoffTs !== null &&
+      msg.sender !== me &&
+      msg.ts > unreadCutoffTs
+    ) {
+      firstUnreadNode = row;
+    }
   });
 
-  const lastMsg = msgs[msgs.length - 1];
-  if (lastMsg && lastMsg.sender === me && (partnerPresence.lastReadTs || 0) >= lastMsg.ts) {
-    const seen = document.createElement("div");
-    seen.className = "seen-tag";
-    seen.textContent = "Seen";
-    messagesContainer.appendChild(seen);
+  // Ensure nodes are in exact chronological order before seenTagEl without moving already-ordered nodes
+  let cursor = historyStatusEl.nextSibling;
+  for (const msg of msgs) {
+    const row = rowNodes.get(msg.id);
+    if (row === firstUnreadNode) {
+      unreadDividerEl.classList.remove("hidden", "dismissing");
+      if (cursor !== unreadDividerEl) {
+        messagesContainer.insertBefore(unreadDividerEl, cursor);
+      } else {
+        cursor = cursor.nextSibling;
+      }
+    }
+    if (cursor !== row) {
+      messagesContainer.insertBefore(row, cursor);
+    } else {
+      cursor = cursor.nextSibling;
+    }
   }
+
+  if (!firstUnreadNode) {
+    unreadDividerEl.classList.add("hidden");
+  }
+
+  updateSeenTag();
 
   if (preserveScroll) {
     const newScrollHeight = messagesContainer.scrollHeight;
     messagesContainer.scrollTop = prevScrollTop + (newScrollHeight - prevScrollHeight);
-  } else if (forceBottom || nearBottom) {
+  } else if (forceBottom) {
     messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  } else if (nearBottom) {
+    if (smoothScroll) {
+      messagesContainer.scrollTo({ top: messagesContainer.scrollHeight, behavior: "smooth" });
+    } else {
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
   } else {
     messagesContainer.scrollTop = currentScrollTop;
   }
