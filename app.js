@@ -61,6 +61,9 @@ const loginError = document.getElementById("login-error");
 const messagesContainer = document.getElementById("messages-container");
 const msgInput = document.getElementById("msg-input");
 
+const isStandaloneApp = () =>
+  window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+
 // Service Worker Registration
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -89,7 +92,6 @@ async function verifyAndEnter(user, pin) {
   loginError.textContent = "";
 
   try {
-    // Firebase Rules reject this read immediately if the PIN doesn't match
     await get(ref(db, `chats/${pin}/pinned`));
     me = user;
     roomPin = pin;
@@ -127,7 +129,11 @@ function startChat() {
   setupPresence();
   setupPinnedBanner();
   setupMessagesStream();
-  setupPushNotifications();
+
+  // Only show and enable push notifications inside the installed app
+  if (isStandaloneApp()) {
+    setupPushNotifications();
+  }
 }
 
 // 1. Live Presence, Typing & Last Seen
@@ -591,9 +597,11 @@ async function sendMessage() {
   }
 }
 
-// 6. Push Notification Token Registration
+// 6. Push Notification Token Registration (App-only)
 async function setupPushNotifications() {
   const notifBtn = document.getElementById("notif-btn");
+  notifBtn.classList.remove("hidden");
+
   const registerToken = async () => {
     if (!messaging || !("Notification" in window)) return;
     const perm = await Notification.requestPermission();
