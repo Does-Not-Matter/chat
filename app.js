@@ -38,7 +38,8 @@ let roomPin = localStorage.getItem("c4t_pin") || "";
 let partner = me === "abhi" ? "pratishtha" : "abhi";
 let partnerPresence = {};
 let partnerToken = null;
-let initialLastReadTs = null;
+let unreadCutoffTs = null;
+let unreadDismissTimer = null;
 let latestMsgTs = 0;
 let selectedMsgId = null;
 let replyingTo = null;
@@ -113,13 +114,13 @@ async function verifyAndEnter(user, pin) {
     roomPin = pin;
     localStorage.setItem("c4t_user", me);
     localStorage.setItem("c4t_pin", roomPin);
-    startChat();
+    await startChat();
   } catch (_) {
     localStorage.removeItem("c4t_pin");
     loginError.textContent = "Incorrect PIN.";
   } finally {
     loginBtn.disabled = false;
-    loginBtn.textContent = "Enter Chat";
+    loginBtn.textContent = "Enter";
   }
 }
 
@@ -135,28 +136,35 @@ if (roomPin && me) {
   verifyAndEnter(me, roomPin);
 }
 
-function startChat() {
+async function startChat() {
   partner = me === "abhi" ? "pratishtha" : "abhi";
   loginScreen.classList.add("hidden");
   appScreen.classList.remove("hidden");
   document.getElementById("partner-name").textContent = USERS[partner].name;
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
-  setupPresence();
+  await setupPresence();
   setupPinnedBanner();
   setupMessagesStream();
 
-  // Only show and enable push notifications inside the installed app
   if (isStandaloneApp()) {
     setupPushNotifications();
   }
 }
 
 // 1. Live Presence, Typing & Last Seen
-function setupPresence() {
+async function setupPresence() {
   const myPresenceRef = ref(db, `chats/${roomPin}/presence/${me}`);
   const partnerPresenceRef = ref(db, `chats/${roomPin}/presence/${partner}`);
   const connectedRef = ref(db, ".info/connected");
+
+  // Capture lastReadTs before messages load so the unread divider knows where to start
+  try {
+    const initialSnap = await get(myPresenceRef);
+    unreadCutoffTs = initialSnap.val()?.lastReadTs || 0;
+  } catch (_) {
+    unreadCutoffTs = 0;
+  }
 
   onValue(connectedRef, (snap) => {
     if (snap.val() === true) {
@@ -173,14 +181,11 @@ function setupPresence() {
     if (document.visibilityState === "visible") {
       update(myPresenceRef, { online: true });
       markAsRead();
+      scheduleUnreadDismiss();
     } else {
+      clearTimeout(unreadDismissTimer);
+      unreadCutoffTs = latestMsgTs || null;
       update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
-    }
-  });
-
-  onValue(myPresenceRef, (snap) => {
-    if (initialLastReadTs === null) {
-      initialLastReadTs = snap.val()?.lastReadTs || 0;
     }
   });
 
@@ -215,6 +220,29 @@ function setupPresence() {
 function markAsRead() {
   if (document.visibilityState === "visible" && latestMsgTs > 0) {
     update(ref(db, `chats/${roomPin}/presence/${me}`), { lastReadTs: latestMsgTs });
+  }
+}
+
+function isNearBottom() {
+  return messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 140;
+}
+
+function scheduleUnreadDismiss() {
+  if (unreadCutoffTs === null) return;
+  if (document.visibilityState !== "visible") return;
+  if (!isNearBottom()) return;
+
+  clearTimeout(unreadDismissTimer);
+  unreadDismissTimer = setTimeout(() => {
+    dismissUnreadBar();
+  }, 2500);
+}
+
+function dismissUnreadBar() {
+  clearTimeout(unreadDismissTimer);
+  if (unreadCutoffTs !== null) {
+    unreadCutoffTs = null;
+    renderMessages();
   }
 }
 
@@ -268,6 +296,7 @@ function setupMessagesStream() {
     }
 
     renderMessages({ forceBottom: !initialLoadDone });
+    scheduleUnreadDismiss();
     initialLoadDone = true;
   });
 
@@ -288,6 +317,9 @@ function setupMessagesStream() {
   messagesContainer.addEventListener("scroll", () => {
     if (messagesContainer.scrollTop <= 60 && !isLoadingHistory && hasMoreHistory) {
       loadOlderMessages();
+    }
+    if (isNearBottom()) {
+      scheduleUnreadDismiss();
     }
   });
 }
@@ -331,8 +363,7 @@ function getSortedMessages() {
 function renderMessages(opts = {}) {
   const { forceBottom = false, preserveScroll = false, prevScrollHeight = 0, prevScrollTop = 0 } = opts;
   const currentScrollTop = messagesContainer.scrollTop;
-  const nearBottom =
-    messagesContainer.scrollHeight - currentScrollTop - messagesContainer.clientHeight < 140;
+  const nearBottom = isNearBottom();
 
   const msgs = getSortedMessages();
   messagesContainer.innerHTML = "";
@@ -355,9 +386,9 @@ function renderMessages(opts = {}) {
   msgs.forEach((msg, idx) => {
     if (
       !unreadInserted &&
-      initialLastReadTs !== null &&
+      unreadCutoffTs !== null &&
       msg.sender !== me &&
-      msg.ts > initialLastReadTs
+      msg.ts > unreadCutoffTs
     ) {
       unreadInserted = true;
       const div = document.createElement("div");
@@ -570,6 +601,7 @@ async function sendMessage() {
   const text = msgInput.value.trim();
   if (!text && !pendingImageBase64) return;
 
+  dismissUnreadBar();
   clearTimeout(typingTimeout);
   set(ref(db, `chats/${roomPin}/presence/${me}/typing`), false);
 
