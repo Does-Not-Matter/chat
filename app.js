@@ -21,8 +21,8 @@ const WORKER_URL = "https://chat-push.abhishekbosegd.workers.dev/";
 // =======================================
 
 const USERS = {
-  abhi: { name: "Abhi", color: "#5865f2" },
-  pratishtha: { name: "Pratishtha", color: "#eb459e" }
+  abhi: { name: "Abhi", color: "#7983f5" },
+  pratishtha: { name: "Pratishtha", color: "#f472b6" }
 };
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
 const PAGE_SIZE = 50;
@@ -64,6 +64,8 @@ const msgInput = document.getElementById("msg-input");
 
 const isStandaloneApp = () =>
   window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+const isHoverDevice = () =>
+  window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
 // Service Worker Registration & Auto-Update
 if ("serviceWorker" in navigator) {
@@ -406,28 +408,61 @@ function renderMessages(opts = {}) {
       if (pills) html += `<div class="reactions-row">${pills}</div>`;
     }
 
-    if (selectedMsgId === msg.id) {
-      const emojiBtns = QUICK_EMOJIS.map((e) => `<button type="button" data-act="react" data-emoji="${e}">${e}</button>`).join("");
-      const ownBtns = msg.sender === me
-        ? `${msg.text ? '<button type="button" data-act="edit">Edit</button>' : ""}<button type="button" class="del-btn" data-act="delete">Delete</button>`
-        : "";
-      html += `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
-    }
+    // Action Bar (rendered on all rows; CSS shows on hover for desktop, tap for touch)
+    const emojiBtns = QUICK_EMOJIS.map((e) => `<button type="button" data-act="react" data-emoji="${e}">${e}</button>`).join("");
+    const ownBtns = msg.sender === me
+      ? `${msg.text ? '<button type="button" data-act="edit">Edit</button>' : ""}<button type="button" class="del-btn" data-act="delete">Delete</button>`
+      : "";
+    html += `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
 
     row.innerHTML = html;
 
+    // Weighted slide-to-reply (ignores vertical scrolls, requires deliberate 88px horizontal swipe)
     let startX = 0;
-    row.addEventListener("touchstart", (e) => { startX = e.touches[0].clientX; }, { passive: true });
-    row.addEventListener("touchmove", (e) => {
-      const dx = e.touches[0].clientX - startX;
-      if (dx > 0 && dx < 70) row.style.transform = `translateX(${dx}px)`;
+    let startY = 0;
+    let isSwiping = false;
+    let swipeCancelled = false;
+
+    row.addEventListener("touchstart", (e) => {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      isSwiping = false;
+      swipeCancelled = false;
+      row.style.transition = "background 0.15s ease";
     }, { passive: true });
+
+    row.addEventListener("touchmove", (e) => {
+      if (swipeCancelled) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = Math.abs(e.touches[0].clientY - startY);
+
+      if (!isSwiping) {
+        if (dy > 12 && dy > dx) {
+          swipeCancelled = true;
+          return;
+        }
+        if (dx > 18 && dx > dy * 1.4) {
+          isSwiping = true;
+        }
+      }
+
+      if (isSwiping && dx > 18) {
+        const dampedDx = Math.min((dx - 18) * 0.72, 72);
+        row.style.transform = `translateX(${dampedDx}px)`;
+      }
+    }, { passive: true });
+
     row.addEventListener("touchend", (e) => {
       const dx = e.changedTouches[0].clientX - startX;
+      row.style.transition = "";
       row.style.transform = "";
-      if (dx > 55) triggerReply(msg);
+      if (isSwiping && dx >= 88) {
+        triggerReply(msg);
+      }
+      isSwiping = false;
     });
 
+    // Click / Tap handlers
     row.addEventListener("click", (e) => {
       const pill = e.target.closest(".reaction-pill");
       if (pill) {
@@ -448,8 +483,12 @@ function renderMessages(opts = {}) {
         return;
       }
       if (e.target.tagName === "A") return;
-      selectedMsgId = selectedMsgId === msg.id ? null : msg.id;
-      renderMessages();
+
+      // On touch screens, tapping toggles the action pill; on desktop, hover handles it
+      if (!isHoverDevice()) {
+        selectedMsgId = selectedMsgId === msg.id ? null : msg.id;
+        renderMessages();
+      }
     });
 
     messagesContainer.appendChild(row);
