@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#2b2d31" />
+  <title>chat4two</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- LOGIN GATE -->
+  <div id="login-screen" class="screen">
+    <div class="login-card">
+      <h1>chat4two</h1>
+      <p class="subtitle">Select who you are & enter shared PIN</p>
+      <div class="user-selector">
+        <button type="button" id="user-abhi" class="user-btn active" data-user="abhi">Abhi</button>
+        <button type="button" id="user-pratishtha" class="user-btn" data-user="pratishtha">Pratishtha</button>
+      </div>
+      <input type="password" id="pin-input" inputmode="numeric" placeholder="Shared PIN (min 4 chars)" autocomplete="off" />
+      <button type="button" id="login-btn" class="primary-btn">Enter Chat</button>
+      <p id="login-error" class="error-text"></p>
+    </div>
+  </div>
+
+  <!-- CHAT SCREEN -->
+  <div id="app-screen" class="screen hidden">
+    <header class="topbar">
+      <div class="partner-info">
+        <span id="status-dot" class="dot offline"></span>
+        <div>
+          <div id="partner-name" class="partner-name">Partner</div>
+          <div id="partner-status" class="partner-status">Offline</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="notif-btn" class="icon-btn" title="Enable Push Notifications">🔔</button>
+        <button type="button" id="switch-btn" class="icon-btn" title="Switch User / Lock">⇄</button>
+      </div>
+    </header>
+
+    <!-- PINNED BANNER -->
+    <div id="pinned-bar" class="pinned-bar">
+      <div class="pinned-header">
+        <button type="button" id="pinned-toggle" class="pinned-toggle">
+          <span>📌</span>
+          <span id="pinned-text" class="pinned-text">Tap to set a pinned note...</span>
+        </button>
+        <button type="button" id="pinned-edit-btn" class="mini-btn">Edit</button>
+      </div>
+      <div id="pinned-editor" class="pinned-editor hidden">
+        <input type="text" id="pinned-input" maxlength="140" placeholder="Shared note or link..." />
+        <button type="button" id="pinned-save-btn" class="mini-btn accent">Save</button>
+      </div>
+    </div>
+
+    <!-- MESSAGE STREAM -->
+    <main id="messages-container" class="messages"></main>
+
+    <!-- TYPING INDICATOR -->
+    <div id="typing-indicator" class="typing-bar hidden">
+      <span class="typing-dots"><i></i><i></i><i></i></span>
+      <span id="typing-text">typing...</span>
+    </div>
+
+    <!-- REPLY / EDIT CONTEXT BAR -->
+    <div id="context-preview" class="context-bar hidden">
+      <div class="context-info">
+        <span id="context-label" class="context-label">Replying to</span>
+        <span id="context-text" class="context-text"></span>
+      </div>
+      <button type="button" id="context-cancel" class="icon-btn">✕</button>
+    </div>
+
+    <!-- IMAGE PREVIEW BAR -->
+    <div id="image-preview-bar" class="context-bar hidden">
+      <img id="image-preview-thumb" alt="Preview" />
+      <span class="context-text">Image ready to send</span>
+      <button type="button" id="image-cancel" class="icon-btn">✕</button>
+    </div>
+
+    <!-- INPUT COMPOSER -->
+    <footer class="composer">
+      <input type="file" id="img-input" accept="image/*" hidden />
+      <button type="button" id="img-btn" class="attach-btn" title="Send Image">+</button>
+      <textarea id="msg-input" rows="1" placeholder="Message..."></textarea>
+      <button type="button" id="send-btn" class="send-btn">➤</button>
+    </footer>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
