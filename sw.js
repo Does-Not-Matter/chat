@@ -11,6 +11,9 @@ firebase.initializeApp({
   appId: "1:265330573704:web:6df3b692c2c33a9dfefa3d"
 });
 
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(clients.claim()));
+
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage(async (payload) => {
