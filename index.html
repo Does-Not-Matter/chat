@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@700&family=Dancing+Script:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=3" />
+  <link rel="stylesheet" href="./style.css?v=4" />
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -50,21 +50,6 @@
       </div>
     </header>
 
-    <!-- PINNED BANNER -->
-    <div id="pinned-bar" class="pinned-bar">
-      <div class="pinned-header">
-        <button type="button" id="pinned-toggle" class="pinned-toggle">
-          <span class="pin-icon">📌</span>
-          <span id="pinned-text" class="pinned-text">Tap Edit to pin a note...</span>
-        </button>
-        <button type="button" id="pinned-edit-btn" class="mini-btn">Edit</button>
-      </div>
-      <div id="pinned-editor" class="pinned-editor hidden">
-        <input type="text" id="pinned-input" maxlength="140" placeholder="Shared note or link..." />
-        <button type="button" id="pinned-save-btn" class="mini-btn accent">Save</button>
-      </div>
-    </div>
-
     <!-- MESSAGE STREAM -->
     <main id="messages-container" class="messages"></main>
 
@@ -101,6 +86,6 @@
     </footer>
   </div>
 
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </body>
 </html>
