@@ -7,7 +7,7 @@
   <title>𝒸𝒽𝒶𝓉𝟦𝓉𝓌𝑜</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=2" />
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -15,9 +15,6 @@
   </script>
 </head>
 <body>
-  <!-- AMBIENT BACKDROP GLOW -->
-  <div class="ambient-bg" aria-hidden="true"></div>
-
   <!-- ONE-TIME LOGIN GATE -->
   <div id="login-screen" class="screen">
     <div class="login-card">
@@ -101,6 +98,6 @@
     </footer>
   </div>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=2"></script>
 </body>
 </html>
