@@ -8,13 +8,19 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="stylesheet" href="./style.css" />
+  <script>
+    // Suppress automatic browser install pop-up
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+    });
+  </script>
 </head>
 <body>
   <!-- ONE-TIME LOGIN GATE -->
   <div id="login-screen" class="screen">
     <div class="login-card">
       <h1>chat4two</h1>
-      <p class="subtitle">Select who you are & enter shared PIN</p>
+      <p class="subtitle">Select who you are & enter PIN</p>
       <div class="user-selector">
         <button type="button" id="user-abhi" class="user-btn active" data-user="abhi">Abhi</button>
         <button type="button" id="user-pratishtha" class="user-btn" data-user="pratishtha">Pratishtha</button>
@@ -36,7 +42,7 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button type="button" id="notif-btn" class="icon-btn" title="Enable Push Notifications">🔔</button>
+        <button type="button" id="notif-btn" class="icon-btn hidden" title="Enable Push Notifications">🔔</button>
       </div>
     </header>
 
