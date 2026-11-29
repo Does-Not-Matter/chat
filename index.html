@@ -4,10 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#090b10" />
-  <title>𝒸𝒽𝒶𝓉𝟦𝓉𝓌𝑜</title>
+  <title>chat4two</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <link rel="stylesheet" href="./style.css?v=2" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@700&family=Dancing+Script:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css?v=3" />
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -19,7 +22,7 @@
   <div id="login-screen" class="screen">
     <div class="login-card">
       <div class="brand-badge">PRIVATE SPACE</div>
-      <h1>𝒸𝒽𝒶𝓉𝟦𝓉𝓌𝑜</h1>
+      <h1>chat4two</h1>
       <p class="subtitle">Choose your profile & unlock</p>
       <div class="user-selector">
         <button type="button" id="user-abhi" class="user-btn active" data-user="abhi">Abhi</button>
@@ -42,7 +45,7 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <span class="mini-brand">𝒸𝒽𝒶𝓉𝟦𝓉𝓌𝑜</span>
+        <span class="mini-brand">chat4two</span>
         <button type="button" id="notif-btn" class="icon-btn hidden" title="Enable Push Notifications">🔔</button>
       </div>
     </header>
@@ -98,6 +101,6 @@
     </footer>
   </div>
 
-  <script type="module" src="./app.js?v=2"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>
