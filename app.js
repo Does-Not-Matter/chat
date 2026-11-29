@@ -1,0 +1,527 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getDatabase, ref, push, set, update, remove, onValue,
+  onDisconnect, serverTimestamp, query, limitToLast
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
+
+// ====== 1. PASTE YOUR CONFIG HERE ======
+const firebaseConfig = {
+  apiKey: "AIzaSyBzABYwXXnnRXejpLxnKkSrKd-cS3uAERY",
+  authDomain: "chat4two-1e7cc.firebaseapp.com",
+  databaseURL: "https://chat4two-1e7cc-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "chat4two-1e7cc",
+  storageBucket: "chat4two-1e7cc.firebasestorage.app",
+  messagingSenderId: "265330573704",
+  appId: "1:265330573704:web:6df3b692c2c33a9dfefa3d"
+};
+const VAPID_KEY = "BGz_9IPVpWhqS5T7kXtxho2wZQ5bQhI-sze-t-wMs4TJfLrMReds-Gbm5pomEOPmNvLZfY9mNYwCKnQe99M217E";
+const WORKER_URL = "https://chat-push.abhishekbosegd.workers.dev/";
+// =======================================
+
+const USERS = {
+  abhi: { name: "Abhi", color: "#5865f2" },
+  pratishtha: { name: "Pratishtha", color: "#eb459e" }
+};
+const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+let messaging = null;
+try { messaging = getMessaging(app); } catch (_) {}
+
+// State
+let me = localStorage.getItem("c4t_user") || "abhi";
+let roomPin = localStorage.getItem("c4t_pin") || "";
+let partner = me === "abhi" ? "pratishtha" : "abhi";
+let partnerPresence = {};
+let partnerToken = null;
+let initialLastReadTs = null;
+let latestMsgTs = 0;
+let selectedMsgId = null;
+let replyingTo = null;
+let editingMsgId = null;
+let pendingImageBase64 = null;
+let typingTimeout = null;
+
+// DOM Elements
+const loginScreen = document.getElementById("login-screen");
+const appScreen = document.getElementById("app-screen");
+const pinInput = document.getElementById("pin-input");
+const loginError = document.getElementById("login-error");
+const messagesContainer = document.getElementById("messages-container");
+const msgInput = document.getElementById("msg-input");
+
+// Service Worker Registration
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+
+// Login UI Handlers
+document.querySelectorAll(".user-btn").forEach((btn) => {
+  if (btn.dataset.user === me) btn.classList.add("active");
+  else btn.classList.remove("active");
+
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".user-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    me = btn.dataset.user;
+  });
+});
+
+document.getElementById("login-btn").addEventListener("click", () => {
+  const pin = pinInput.value.trim();
+  if (pin.length < 4) {
+    loginError.textContent = "PIN must be at least 4 characters.";
+    return;
+  }
+  roomPin = pin;
+  localStorage.setItem("c4t_user", me);
+  localStorage.setItem("c4t_pin", roomPin);
+  startChat();
+});
+
+document.getElementById("switch-btn").addEventListener("click", () => {
+  localStorage.removeItem("c4t_pin");
+  location.reload();
+});
+
+if (roomPin && me) {
+  startChat();
+}
+
+function startChat() {
+  partner = me === "abhi" ? "pratishtha" : "abhi";
+  loginScreen.classList.add("hidden");
+  appScreen.classList.remove("hidden");
+  document.getElementById("partner-name").textContent = USERS[partner].name;
+  document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
+
+  setupPresence();
+  setupPinnedBanner();
+  setupMessagesStream();
+  setupPushNotifications();
+}
+
+// 1. Live Presence, Typing & Last Seen
+function setupPresence() {
+  const myPresenceRef = ref(db, `chats/${roomPin}/presence/${me}`);
+  const partnerPresenceRef = ref(db, `chats/${roomPin}/presence/${partner}`);
+  const connectedRef = ref(db, ".info/connected");
+
+  onValue(connectedRef, (snap) => {
+    if (snap.val() === true) {
+      update(myPresenceRef, { online: true, typing: false });
+      onDisconnect(myPresenceRef).update({
+        online: false,
+        typing: false,
+        lastSeen: serverTimestamp()
+      });
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      update(myPresenceRef, { online: true });
+      markAsRead();
+    } else {
+      update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
+    }
+  });
+
+  onValue(myPresenceRef, (snap) => {
+    if (initialLastReadTs === null) {
+      initialLastReadTs = snap.val()?.lastReadTs || 0;
+    }
+  });
+
+  onValue(partnerPresenceRef, (snap) => {
+    partnerPresence = snap.val() || {};
+    const dot = document.getElementById("status-dot");
+    const statusText = document.getElementById("partner-status");
+    const typingBar = document.getElementById("typing-indicator");
+
+    if (partnerPresence.online) {
+      dot.className = "dot online";
+      statusText.textContent = "Online";
+    } else {
+      dot.className = "dot offline";
+      statusText.textContent = partnerPresence.lastSeen
+        ? `Last seen ${formatTime(partnerPresence.lastSeen)}`
+        : "Offline";
+    }
+
+    if (partnerPresence.typing && partnerPresence.online) {
+      typingBar.classList.remove("hidden");
+    } else {
+      typingBar.classList.add("hidden");
+    }
+  });
+
+  onValue(ref(db, `chats/${roomPin}/tokens/${partner}`), (snap) => {
+    partnerToken = snap.val();
+  });
+}
+
+function markAsRead() {
+  if (document.visibilityState === "visible" && latestMsgTs > 0) {
+    update(ref(db, `chats/${roomPin}/presence/${me}`), { lastReadTs: latestMsgTs });
+  }
+}
+
+// 2. Pinned Banner
+function setupPinnedBanner() {
+  const pinnedRef = ref(db, `chats/${roomPin}/pinned`);
+  const bar = document.getElementById("pinned-bar");
+  const textEl = document.getElementById("pinned-text");
+  const editor = document.getElementById("pinned-editor");
+  const input = document.getElementById("pinned-input");
+
+  onValue(pinnedRef, (snap) => {
+    const val = snap.val()?.text || "";
+    textEl.innerHTML = val ? linkify(escapeHtml(val)) : "Tap Edit to pin a note...";
+    input.value = val;
+  });
+
+  document.getElementById("pinned-toggle").addEventListener("click", () => {
+    bar.classList.toggle("expanded");
+  });
+
+  document.getElementById("pinned-edit-btn").addEventListener("click", () => {
+    editor.classList.toggle("hidden");
+    if (!editor.classList.contains("hidden")) input.focus();
+  });
+
+  document.getElementById("pinned-save-btn").addEventListener("click", () => {
+    set(pinnedRef, { text: input.value.trim(), updatedBy: me });
+    editor.classList.add("hidden");
+  });
+}
+
+// 3. Messages Stream & Rendering
+function setupMessagesStream() {
+  const msgsQuery = query(ref(db, `chats/${roomPin}/messages`), limitToLast(100));
+
+  onValue(msgsQuery, (snap) => {
+    const msgs = [];
+    snap.forEach((child) => {
+      msgs.push({ id: child.key, ...child.val() });
+    });
+
+    if (msgs.length > 0) {
+      latestMsgTs = msgs[msgs.length - 1].ts || Date.now();
+      markAsRead();
+    }
+    renderMessages(msgs);
+  });
+}
+
+function renderMessages(msgs) {
+  const nearBottom =
+    messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 140;
+
+  messagesContainer.innerHTML = "";
+  let unreadInserted = false;
+
+  msgs.forEach((msg, idx) => {
+    // Unread Divider
+    if (
+      !unreadInserted &&
+      initialLastReadTs !== null &&
+      msg.sender !== me &&
+      msg.ts > initialLastReadTs
+    ) {
+      unreadInserted = true;
+      const div = document.createElement("div");
+      div.className = "unread-divider";
+      div.innerHTML = "<span>NEW MESSAGES</span>";
+      messagesContainer.appendChild(div);
+    }
+
+    const prev = msgs[idx - 1];
+    const isGrouped =
+      prev &&
+      prev.sender === msg.sender &&
+      !msg.replyTo &&
+      (msg.ts - prev.ts) < 300000;
+
+    const row = document.createElement("div");
+    row.className = `msg-row ${isGrouped ? "" : "first-in-group"} ${selectedMsgId === msg.id ? "selected" : ""}`;
+
+    let html = "";
+    if (msg.replyTo) {
+      html += `<div class="reply-snippet">↳ <b>${USERS[msg.replyTo.sender]?.name || ""}:</b> ${escapeHtml(msg.replyTo.text)}</div>`;
+    }
+    if (!isGrouped) {
+      html += `
+        <div class="msg-header">
+          <span class="msg-author" style="color:${USERS[msg.sender]?.color || "#fff"}">${USERS[msg.sender]?.name || msg.sender}</span>
+          <span class="msg-time">${formatTime(msg.ts)}</span>
+        </div>`;
+    }
+    if (msg.text) {
+      html += `<div class="msg-body">${linkify(escapeHtml(msg.text))}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>`;
+    }
+    if (msg.image) {
+      html += `<img class="msg-img" src="${msg.image}" alt="Attachment" loading="lazy" />`;
+    }
+
+    // Reactions
+    if (msg.reactions) {
+      let pills = "";
+      for (const [emoji, usersObj] of Object.entries(msg.reactions)) {
+        const count = Object.keys(usersObj || {}).length;
+        if (count > 0) {
+          const mine = usersObj[me] ? "mine" : "";
+          pills += `<button type="button" class="reaction-pill ${mine}" data-emoji="${emoji}">${emoji} ${count}</button>`;
+        }
+      }
+      if (pills) html += `<div class="reactions-row">${pills}</div>`;
+    }
+
+    // Action Bar (when tapped)
+    if (selectedMsgId === msg.id) {
+      const emojiBtns = QUICK_EMOJIS.map((e) => `<button type="button" data-act="react" data-emoji="${e}">${e}</button>`).join("");
+      const ownBtns = msg.sender === me
+        ? `${msg.text ? '<button type="button" data-act="edit">Edit</button>' : ""}<button type="button" class="del-btn" data-act="delete">Delete</button>`
+        : "";
+      html += `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
+    }
+
+    row.innerHTML = html;
+
+    // Swipe right to reply
+    let startX = 0;
+    row.addEventListener("touchstart", (e) => { startX = e.touches[0].clientX; }, { passive: true });
+    row.addEventListener("touchmove", (e) => {
+      const dx = e.touches[0].clientX - startX;
+      if (dx > 0 && dx < 70) row.style.transform = `translateX(${dx}px)`;
+    }, { passive: true });
+    row.addEventListener("touchend", (e) => {
+      const dx = e.changedTouches[0].clientX - startX;
+      row.style.transform = "";
+      if (dx > 55) triggerReply(msg);
+    });
+
+    // Tap handlers
+    row.addEventListener("click", (e) => {
+      const pill = e.target.closest(".reaction-pill");
+      if (pill) {
+        e.stopPropagation();
+        toggleReaction(msg, pill.dataset.emoji);
+        return;
+      }
+      const actBtn = e.target.closest("[data-act]");
+      if (actBtn) {
+        e.stopPropagation();
+        const act = actBtn.dataset.act;
+        if (act === "react") toggleReaction(msg, actBtn.dataset.emoji);
+        if (act === "reply") triggerReply(msg);
+        if (act === "edit") triggerEdit(msg);
+        if (act === "delete") remove(ref(db, `chats/${roomPin}/messages/${msg.id}`));
+        selectedMsgId = null;
+        renderMessages(msgs);
+        return;
+      }
+      if (e.target.tagName === "A") return;
+      selectedMsgId = selectedMsgId === msg.id ? null : msg.id;
+      renderMessages(msgs);
+    });
+
+    messagesContainer.appendChild(row);
+  });
+
+  // Seen Marker under your last message
+  const lastMsg = msgs[msgs.length - 1];
+  if (lastMsg && lastMsg.sender === me && (partnerPresence.lastReadTs || 0) >= lastMsg.ts) {
+    const seen = document.createElement("div");
+    seen.className = "seen-tag";
+    seen.textContent = "Seen";
+    messagesContainer.appendChild(seen);
+  }
+
+  if (nearBottom || msgs.length <= 20) {
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  }
+}
+
+function toggleReaction(msg, emoji) {
+  const hasReacted = msg.reactions?.[emoji]?.[me];
+  set(ref(db, `chats/${roomPin}/messages/${msg.id}/reactions/${emoji}/${me}`), hasReacted ? null : true);
+}
+
+function triggerReply(msg) {
+  clearContext();
+  replyingTo = { id: msg.id, sender: msg.sender, text: msg.text || "📷 Image" };
+  document.getElementById("context-label").textContent = `Replying to ${USERS[msg.sender]?.name}`;
+  document.getElementById("context-text").textContent = replyingTo.text;
+  document.getElementById("context-preview").classList.remove("hidden");
+  msgInput.focus();
+}
+
+function triggerEdit(msg) {
+  clearContext();
+  editingMsgId = msg.id;
+  document.getElementById("context-label").textContent = "Editing message";
+  document.getElementById("context-text").textContent = msg.text;
+  document.getElementById("context-preview").classList.remove("hidden");
+  msgInput.value = msg.text;
+  autoResizeInput();
+  msgInput.focus();
+}
+
+function clearContext() {
+  replyingTo = null;
+  editingMsgId = null;
+  document.getElementById("context-preview").classList.add("hidden");
+}
+document.getElementById("context-cancel").addEventListener("click", () => {
+  if (editingMsgId) msgInput.value = "";
+  clearContext();
+});
+
+// 4. Image Compression & Preview
+const imgInput = document.getElementById("img-input");
+document.getElementById("img-btn").addEventListener("click", () => imgInput.click());
+
+imgInput.addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 800;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) { height = Math.round((height * maxDim) / width); width = maxDim; }
+        else { width = Math.round((width * maxDim) / height); height = maxDim; }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+      pendingImageBase64 = canvas.toDataURL("image/jpeg", 0.72);
+      document.getElementById("image-preview-thumb").src = pendingImageBase64;
+      document.getElementById("image-preview-bar").classList.remove("hidden");
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+  imgInput.value = "";
+});
+
+document.getElementById("image-cancel").addEventListener("click", () => {
+  pendingImageBase64 = null;
+  document.getElementById("image-preview-bar").classList.add("hidden");
+});
+
+// 5. Sending & Typing State
+function autoResizeInput() {
+  msgInput.style.height = "auto";
+  msgInput.style.height = Math.min(msgInput.scrollHeight, 110) + "px";
+}
+
+msgInput.addEventListener("input", () => {
+  autoResizeInput();
+  const typingRef = ref(db, `chats/${roomPin}/presence/${me}/typing`);
+  set(typingRef, true);
+  clearTimeout(typingTimeout);
+  typingTimeout = setTimeout(() => set(typingRef, false), 2200);
+});
+
+document.getElementById("send-btn").addEventListener("click", sendMessage);
+msgInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 768) {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+async function sendMessage() {
+  const text = msgInput.value.trim();
+  if (!text && !pendingImageBase64) return;
+
+  clearTimeout(typingTimeout);
+  set(ref(db, `chats/${roomPin}/presence/${me}/typing`), false);
+
+  if (editingMsgId) {
+    if (text) {
+      await update(ref(db, `chats/${roomPin}/messages/${editingMsgId}`), { text, edited: true });
+    }
+    msgInput.value = "";
+    autoResizeInput();
+    clearContext();
+    return;
+  }
+
+  const payload = {
+    sender: me,
+    text,
+    ts: serverTimestamp()
+  };
+  if (pendingImageBase64) payload.image = pendingImageBase64;
+  if (replyingTo) payload.replyTo = replyingTo;
+
+  msgInput.value = "";
+  autoResizeInput();
+  pendingImageBase64 = null;
+  document.getElementById("image-preview-bar").classList.add("hidden");
+  clearContext();
+
+  await push(ref(db, `chats/${roomPin}/messages`), payload);
+
+  // Trigger Push Notification via Cloudflare Worker
+  if (partnerToken && WORKER_URL.startsWith("http")) {
+    fetch(WORKER_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: partnerToken,
+        title: USERS[me].name,
+        body: text || "📷 Sent an image",
+        url: location.href
+      })
+    }).catch(() => {});
+  }
+}
+
+// 6. Push Notification Token Registration
+async function setupPushNotifications() {
+  const notifBtn = document.getElementById("notif-btn");
+  const registerToken = async () => {
+    if (!messaging || !("Notification" in window)) return;
+    const perm = await Notification.requestPermission();
+    if (perm === "granted") {
+      const reg = await navigator.serviceWorker.ready;
+      const token = await getToken(messaging, { vapidKey: VAPID_KEY, serviceWorkerRegistration: reg });
+      if (token) {
+        await set(ref(db, `chats/${roomPin}/tokens/${me}`), token);
+        notifBtn.textContent = "🔕";
+        notifBtn.title = "Notifications Active";
+      }
+    }
+  };
+
+  notifBtn.addEventListener("click", registerToken);
+  if (Notification.permission === "granted") registerToken();
+}
+
+// Helpers
+function escapeHtml(str) {
+  return str.replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+
+function linkify(escapedStr) {
+  return escapedStr.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+
+function formatTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const now = new Date();
+  const timeStr = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === now.toDateString()
+    ? timeStr
+    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${timeStr}`;
+}
