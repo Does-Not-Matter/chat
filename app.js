@@ -1,7 +1,8 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  getDatabase, ref, push, set, update, remove, onValue,
-  onDisconnect, serverTimestamp, query, limitToLast
+  getDatabase, ref, push, set, update, remove, get,
+  onValue, onChildChanged, onChildRemoved,
+  onDisconnect, serverTimestamp, query, orderByKey, limitToLast, endBefore
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 
@@ -24,6 +25,7 @@ const USERS = {
   pratishtha: { name: "Pratishtha", color: "#eb459e" }
 };
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
+const PAGE_SIZE = 50;
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -43,6 +45,12 @@ let replyingTo = null;
 let editingMsgId = null;
 let pendingImageBase64 = null;
 let typingTimeout = null;
+
+// Pagination & Message Store
+const allMsgs = new Map();
+let isLoadingHistory = false;
+let hasMoreHistory = true;
+let initialLoadDone = false;
 
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
@@ -79,11 +87,6 @@ document.getElementById("login-btn").addEventListener("click", () => {
   localStorage.setItem("c4t_user", me);
   localStorage.setItem("c4t_pin", roomPin);
   startChat();
-});
-
-document.getElementById("switch-btn").addEventListener("click", () => {
-  localStorage.removeItem("c4t_pin");
-  location.reload();
 });
 
 if (roomPin && me) {
@@ -198,33 +201,116 @@ function setupPinnedBanner() {
   });
 }
 
-// 3. Messages Stream & Rendering
+// 3. Messages Stream & Sequential Scroll History
 function setupMessagesStream() {
-  const msgsQuery = query(ref(db, `chats/${roomPin}/messages`), limitToLast(100));
+  const msgsRef = ref(db, `chats/${roomPin}/messages`);
+  const liveQuery = query(msgsRef, orderByKey(), limitToLast(PAGE_SIZE));
 
-  onValue(msgsQuery, (snap) => {
-    const msgs = [];
+  onValue(liveQuery, (snap) => {
+    if (!initialLoadDone && snap.size < PAGE_SIZE) {
+      hasMoreHistory = false;
+    }
+
     snap.forEach((child) => {
-      msgs.push({ id: child.key, ...child.val() });
+      allMsgs.set(child.key, { id: child.key, ...child.val() });
     });
 
-    if (msgs.length > 0) {
-      latestMsgTs = msgs[msgs.length - 1].ts || Date.now();
+    const sorted = getSortedMessages();
+    if (sorted.length > 0) {
+      latestMsgTs = sorted[sorted.length - 1].ts || Date.now();
       markAsRead();
     }
-    renderMessages(msgs);
+
+    renderMessages({ forceBottom: !initialLoadDone });
+    initialLoadDone = true;
+  });
+
+  // Live updates for edits/reactions on scrolled-up older messages
+  onChildChanged(msgsRef, (snap) => {
+    if (allMsgs.has(snap.key)) {
+      allMsgs.set(snap.key, { id: snap.key, ...snap.val() });
+      renderMessages();
+    }
+  });
+
+  // Live removal if an older message is deleted
+  onChildRemoved(msgsRef, (snap) => {
+    if (allMsgs.has(snap.key)) {
+      allMsgs.delete(snap.key);
+      renderMessages();
+    }
+  });
+
+  // Load older batches sequentially when scrolling near top
+  messagesContainer.addEventListener("scroll", () => {
+    if (messagesContainer.scrollTop <= 60 && !isLoadingHistory && hasMoreHistory) {
+      loadOlderMessages();
+    }
   });
 }
 
-function renderMessages(msgs) {
-  const nearBottom =
-    messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 140;
+async function loadOlderMessages() {
+  const sorted = getSortedMessages();
+  if (sorted.length === 0) return;
 
+  isLoadingHistory = true;
+  const oldestId = sorted[0].id;
+  renderMessages(); // Shows "Loading older messages..." indicator
+
+  const prevScrollHeight = messagesContainer.scrollHeight;
+  const prevScrollTop = messagesContainer.scrollTop;
+
+  try {
+    const msgsRef = ref(db, `chats/${roomPin}/messages`);
+    const olderQuery = query(msgsRef, orderByKey(), endBefore(oldestId), limitToLast(PAGE_SIZE));
+    const snap = await get(olderQuery);
+
+    if (snap.size < PAGE_SIZE) {
+      hasMoreHistory = false;
+    }
+
+    snap.forEach((child) => {
+      allMsgs.set(child.key, { id: child.key, ...child.val() });
+    });
+
+    isLoadingHistory = false;
+    renderMessages({ preserveScroll: true, prevScrollHeight, prevScrollTop });
+  } catch (_) {
+    isLoadingHistory = false;
+    renderMessages();
+  }
+}
+
+function getSortedMessages() {
+  return Array.from(allMsgs.values()).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function renderMessages(opts = {}) {
+  const { forceBottom = false, preserveScroll = false, prevScrollHeight = 0, prevScrollTop = 0 } = opts;
+  const currentScrollTop = messagesContainer.scrollTop;
+  const nearBottom =
+    messagesContainer.scrollHeight - currentScrollTop - messagesContainer.clientHeight < 140;
+
+  const msgs = getSortedMessages();
   messagesContainer.innerHTML = "";
+
+  // Top history status indicator
+  if (msgs.length > 0) {
+    const statusEl = document.createElement("div");
+    statusEl.className = "history-status";
+    if (isLoadingHistory) {
+      statusEl.textContent = "Loading older messages...";
+    } else if (!hasMoreHistory) {
+      statusEl.textContent = "Beginning of chat history";
+    } else {
+      statusEl.textContent = "Scroll up for older messages";
+    }
+    messagesContainer.appendChild(statusEl);
+  }
+
   let unreadInserted = false;
 
   msgs.forEach((msg, idx) => {
-    // Unread Divider
     if (
       !unreadInserted &&
       initialLastReadTs !== null &&
@@ -266,7 +352,6 @@ function renderMessages(msgs) {
       html += `<img class="msg-img" src="${msg.image}" alt="Attachment" loading="lazy" />`;
     }
 
-    // Reactions
     if (msg.reactions) {
       let pills = "";
       for (const [emoji, usersObj] of Object.entries(msg.reactions)) {
@@ -279,7 +364,6 @@ function renderMessages(msgs) {
       if (pills) html += `<div class="reactions-row">${pills}</div>`;
     }
 
-    // Action Bar (when tapped)
     if (selectedMsgId === msg.id) {
       const emojiBtns = QUICK_EMOJIS.map((e) => `<button type="button" data-act="react" data-emoji="${e}">${e}</button>`).join("");
       const ownBtns = msg.sender === me
@@ -320,12 +404,12 @@ function renderMessages(msgs) {
         if (act === "edit") triggerEdit(msg);
         if (act === "delete") remove(ref(db, `chats/${roomPin}/messages/${msg.id}`));
         selectedMsgId = null;
-        renderMessages(msgs);
+        renderMessages();
         return;
       }
       if (e.target.tagName === "A") return;
       selectedMsgId = selectedMsgId === msg.id ? null : msg.id;
-      renderMessages(msgs);
+      renderMessages();
     });
 
     messagesContainer.appendChild(row);
@@ -340,8 +424,14 @@ function renderMessages(msgs) {
     messagesContainer.appendChild(seen);
   }
 
-  if (nearBottom || msgs.length <= 20) {
+  // Maintain exact scroll position when older history loads
+  if (preserveScroll) {
+    const newScrollHeight = messagesContainer.scrollHeight;
+    messagesContainer.scrollTop = prevScrollTop + (newScrollHeight - prevScrollHeight);
+  } else if (forceBottom || nearBottom) {
     messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  } else {
+    messagesContainer.scrollTop = currentScrollTop;
   }
 }
 
