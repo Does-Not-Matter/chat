@@ -69,7 +69,7 @@ const historyStatusEl = document.createElement("div");
 historyStatusEl.className = "history-status hidden";
 
 const unreadDividerEl = document.createElement("div");
-unreadDividerEl.className = "unread-divider hidden";
+unreadDividerEl.className = "unread-divider";
 unreadDividerEl.innerHTML = "<span>NEW MESSAGES</span>";
 
 const seenTagEl = document.createElement("div");
@@ -200,7 +200,6 @@ async function setupPresence() {
       update(myPresenceRef, { online: true });
       markAsRead();
     } else {
-      // Lock the cutoff timestamp when leaving so any incoming texts trigger the bar
       if (unreadCutoffTs === null && latestMsgTs > 0) {
         unreadCutoffTs = latestMsgTs;
       }
@@ -284,10 +283,10 @@ function dismissUnreadBar() {
   if (unreadCutoffTs === null) return;
 
   unreadCutoffTs = null;
-  if (!unreadDividerEl.classList.contains("hidden")) {
+  if (unreadDividerEl.parentNode === messagesContainer) {
     unreadDividerEl.classList.add("dismissing");
     setTimeout(() => {
-      unreadDividerEl.classList.add("hidden");
+      unreadDividerEl.remove();
       unreadDividerEl.classList.remove("dismissing");
     }, 280);
   }
@@ -378,8 +377,9 @@ async function loadOlderMessages() {
   }
 }
 
+// Strict ASCII key sort matching Firebase RTDB orderByKey()
 function getSortedMessages() {
-  return Array.from(allMsgs.values()).sort((a, b) => a.id.localeCompare(b.id));
+  return Array.from(allMsgs.values()).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 function renderAvatarHtml(sender) {
@@ -738,26 +738,26 @@ function renderMessages(opts = {}) {
     }
   });
 
-  let cursor = historyStatusEl.nextSibling;
+  if (!firstUnreadNode && unreadDividerEl.parentNode === messagesContainer) {
+    unreadDividerEl.remove();
+  }
+
+  let anchor = historyStatusEl.nextSibling;
   for (const msg of msgs) {
     const row = rowNodes.get(msg.id);
     if (row === firstUnreadNode) {
-      unreadDividerEl.classList.remove("hidden", "dismissing");
-      if (cursor !== unreadDividerEl) {
-        messagesContainer.insertBefore(unreadDividerEl, cursor);
+      unreadDividerEl.classList.remove("dismissing");
+      if (anchor !== unreadDividerEl) {
+        messagesContainer.insertBefore(unreadDividerEl, anchor);
       } else {
-        cursor = cursor.nextSibling;
+        anchor = anchor.nextSibling;
       }
     }
-    if (cursor !== row) {
-      messagesContainer.insertBefore(row, cursor);
+    if (anchor !== row) {
+      messagesContainer.insertBefore(row, anchor);
     } else {
-      cursor = cursor.nextSibling;
+      anchor = anchor.nextSibling;
     }
-  }
-
-  if (!firstUnreadNode) {
-    unreadDividerEl.classList.add("hidden");
   }
 
   updateSeenTag();
@@ -888,7 +888,6 @@ async function sendMessage() {
     return;
   }
 
-  // Dismiss the NEW MESSAGES bar only when sending a new message
   dismissUnreadBar();
 
   const payload = {
