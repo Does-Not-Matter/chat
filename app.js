@@ -22,7 +22,7 @@ const WORKER_URL = "https://chat-push.abhishekbosegd.workers.dev/";
 
 const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
-  pratishtha: { name: "Pratishtha", color: "#eb459e" }
+  pratishtha: { name: "Pratishtha", color: "#0d9488" }
 };
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
 const PAGE_SIZE = 50;
