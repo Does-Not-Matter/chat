@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  getDatabase, ref, push, set, update, remove, get,
+  getDatabase, ref, push, set, update, get,
   onValue, onChildChanged, onChildRemoved,
   onDisconnect, serverTimestamp, query, orderByKey, limitToLast, endBefore
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
@@ -40,7 +40,6 @@ let partnerPresence = {};
 let partnerToken = null;
 let avatars = {};
 let unreadCutoffTs = null;
-let unreadDismissTimer = null;
 let latestMsgTs = 0;
 let selectedMsgId = null;
 let replyingTo = null;
@@ -200,10 +199,11 @@ async function setupPresence() {
     if (document.visibilityState === "visible") {
       update(myPresenceRef, { online: true });
       markAsRead();
-      scheduleUnreadDismiss();
     } else {
-      clearTimeout(unreadDismissTimer);
-      unreadCutoffTs = latestMsgTs || null;
+      // Lock the cutoff timestamp when leaving so any incoming texts trigger the bar
+      if (unreadCutoffTs === null && latestMsgTs > 0) {
+        unreadCutoffTs = latestMsgTs;
+      }
       update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
     }
   });
@@ -280,19 +280,7 @@ function isNearBottom() {
   return messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 140;
 }
 
-function scheduleUnreadDismiss() {
-  if (unreadCutoffTs === null) return;
-  if (document.visibilityState !== "visible") return;
-  if (!isNearBottom()) return;
-
-  clearTimeout(unreadDismissTimer);
-  unreadDismissTimer = setTimeout(() => {
-    dismissUnreadBar();
-  }, 2500);
-}
-
 function dismissUnreadBar() {
-  clearTimeout(unreadDismissTimer);
   if (unreadCutoffTs === null) return;
 
   unreadCutoffTs = null;
@@ -334,7 +322,6 @@ function setupMessagesStream() {
       smoothScroll: initialLoadDone && addedIds.size > 0,
       addedIds
     });
-    scheduleUnreadDismiss();
     initialLoadDone = true;
   });
 
@@ -355,9 +342,6 @@ function setupMessagesStream() {
   messagesContainer.addEventListener("scroll", () => {
     if (messagesContainer.scrollTop <= 60 && !isLoadingHistory && hasMoreHistory) {
       loadOlderMessages();
-    }
-    if (isNearBottom()) {
-      scheduleUnreadDismiss();
     }
   });
 }
@@ -435,7 +419,6 @@ function buildRowSignature(msg, isGrouped) {
 }
 
 function populateRowContent(row, msg, isGrouped) {
-  // Preserve already-decoded attachment <img> element if image URL didn't change
   const existingImg = row.querySelector(".msg-img");
   const keepExistingImg = existingImg && msg.image && existingImg.getAttribute("src") === msg.image;
 
@@ -611,7 +594,7 @@ function createMessageRow(msgId) {
     isSwiping = false;
   });
 
-  // Click / Tap handlers (always read latest message state from allMsgs)
+  // Click / Tap handlers
   row.addEventListener("click", (e) => {
     const currentMsg = allMsgs.get(msgId);
     if (!currentMsg) return;
@@ -706,7 +689,6 @@ function renderMessages(opts = {}) {
 
   updateHistoryStatus(msgs.length);
 
-  // Remove deleted message nodes cleanly
   const activeIds = new Set(msgs.map((m) => m.id));
   for (const [id, node] of rowNodes.entries()) {
     if (!activeIds.has(id)) {
@@ -756,7 +738,6 @@ function renderMessages(opts = {}) {
     }
   });
 
-  // Ensure nodes are in exact chronological order before seenTagEl without moving already-ordered nodes
   let cursor = historyStatusEl.nextSibling;
   for (const msg of msgs) {
     const row = rowNodes.get(msg.id);
@@ -894,7 +875,6 @@ async function sendMessage() {
   const text = msgInput.value.trim();
   if (!text && !pendingImageBase64) return;
 
-  dismissUnreadBar();
   clearTimeout(typingTimeout);
   set(ref(db, `chats/${roomPin}/presence/${me}/typing`), false);
 
@@ -907,6 +887,9 @@ async function sendMessage() {
     clearContext();
     return;
   }
+
+  // Dismiss the NEW MESSAGES bar only when sending a new message
+  dismissUnreadBar();
 
   const payload = {
     sender: me,
