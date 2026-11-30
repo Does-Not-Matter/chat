@@ -585,7 +585,6 @@ body {
 .action-bar button:active {
   background: var(--bg-input);
 }
-.action-bar .del-btn { color: var(--danger); }
 
 /* TYPING & CONTEXT BARS */
 .typing-bar {
