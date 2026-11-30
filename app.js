@@ -482,8 +482,8 @@ function populateRowContent(row, msg, isGrouped) {
   }
 
   const emojiBtns = QUICK_EMOJIS.map((e) => `<button type="button" data-act="react" data-emoji="${e}">${e}</button>`).join("");
-  const ownBtns = msg.sender === me
-    ? `${msg.text ? '<button type="button" data-act="edit">Edit</button>' : ""}<button type="button" class="del-btn" data-act="delete">Delete</button>`
+  const ownBtns = msg.sender === me && msg.text
+    ? '<button type="button" data-act="edit">Edit</button>'
     : "";
   const actionBarHtml = `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
 
@@ -636,7 +636,6 @@ function createMessageRow(msgId) {
       if (act === "react") toggleReaction(currentMsg, actBtn.dataset.emoji);
       if (act === "reply") triggerReply(currentMsg);
       if (act === "edit") triggerEdit(currentMsg);
-      if (act === "delete") remove(ref(db, `chats/${roomPin}/messages/${currentMsg.id}`));
       setSelectedRow(null);
       return;
     }
