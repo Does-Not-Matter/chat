@@ -879,8 +879,19 @@ async function sendMessage() {
   set(ref(db, `chats/${roomPin}/presence/${me}/typing`), false);
 
   if (editingMsgId) {
-    if (text) {
-      await update(ref(db, `chats/${roomPin}/messages/${editingMsgId}`), { text, edited: true });
+    const oldMsg = allMsgs.get(editingMsgId);
+    if (text && oldMsg && text !== oldMsg.text) {
+      const prevObj = oldMsg.previous || {};
+      const nums = Object.keys(prevObj)
+        .map((k) => parseInt(k, 10))
+        .filter((n) => !Number.isNaN(n));
+      const nextNum = nums.length > 0 ? Math.max(...nums) + 1 : 1;
+
+      await update(ref(db, `chats/${roomPin}/messages/${editingMsgId}`), {
+        text,
+        edited: true,
+        [`previous/${nextNum}`]: oldMsg.text
+      });
     }
     msgInput.value = "";
     autoResizeInput();
