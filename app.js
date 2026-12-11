@@ -50,6 +50,7 @@ let typingTimeout = null;
 // Pagination, Message Store & Incremental DOM Registry
 const allMsgs = new Map();
 const rowNodes = new Map();
+const dateNodes = new Map();
 let isLoadingHistory = false;
 let hasMoreHistory = true;
 let initialLoadDone = false;
@@ -165,10 +166,40 @@ async function startChat() {
   await setupPresence();
   setupAvatars();
   setupMessagesStream();
+  syncMessagesByDate();
 
   if (isStandaloneApp()) {
     setupPushNotifications();
   }
+}
+
+// One-time automatic backfill categorizing existing DB messages under messagesByDate/YYYY-MM-DD
+async function syncMessagesByDate() {
+  try {
+    const byDateRef = ref(db, `chats/${roomPin}/messagesByDate`);
+    const existingSnap = await get(byDateRef);
+    if (existingSnap.exists()) return;
+
+    const allSnap = await get(ref(db, `chats/${roomPin}/messages`));
+    if (!allSnap.exists()) return;
+
+    const updates = {};
+    allSnap.forEach((child) => {
+      const val = child.val();
+      const dateKey = getDateKey(val?.ts) || "unknown-date";
+      updates[`chats/${roomPin}/messagesByDate/${dateKey}/${child.key}`] = {
+        ...val,
+        date: dateKey
+      };
+      if (!val.date) {
+        updates[`chats/${roomPin}/messages/${child.key}/date`] = dateKey;
+      }
+    });
+
+    if (Object.keys(updates).length > 0) {
+      await update(ref(db), updates);
+    }
+  } catch (_) {}
 }
 
 // 1. Live Presence, Typing & Last Seen
@@ -380,6 +411,17 @@ async function loadOlderMessages() {
 // Strict ASCII key sort matching Firebase RTDB orderByKey()
 function getSortedMessages() {
   return Array.from(allMsgs.values()).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+function getOrCreateDateDivider(dateKey, ts) {
+  if (dateNodes.has(dateKey)) {
+    return dateNodes.get(dateKey);
+  }
+  const el = document.createElement("div");
+  el.className = "date-divider";
+  el.innerHTML = `<span>${formatDateDivider(ts)}</span>`;
+  dateNodes.set(dateKey, el);
+  return el;
 }
 
 function renderAvatarHtml(sender) {
@@ -698,11 +740,23 @@ function renderMessages(opts = {}) {
   }
 
   let firstUnreadNode = null;
+  const activeDateKeys = new Set();
+  const dateHeadersForMsg = new Map();
 
   msgs.forEach((msg, idx) => {
     const prev = msgs[idx - 1];
+    const msgDateKey = getDateKey(msg.ts);
+    const prevDateKey = prev ? getDateKey(prev.ts) : "";
+    const isNewDate = Boolean(msgDateKey && msgDateKey !== prevDateKey);
+
+    if (isNewDate) {
+      activeDateKeys.add(msgDateKey);
+      dateHeadersForMsg.set(msg.id, getOrCreateDateDivider(msgDateKey, msg.ts));
+    }
+
     const isGrouped =
       prev &&
+      !isNewDate &&
       prev.sender === msg.sender &&
       !msg.replyTo &&
       (msg.ts - prev.ts) < 300000;
@@ -738,12 +792,29 @@ function renderMessages(opts = {}) {
     }
   });
 
+  // Remove any obsolete date dividers
+  for (const [dateKey, el] of dateNodes.entries()) {
+    if (!activeDateKeys.has(dateKey)) {
+      el.remove();
+      dateNodes.delete(dateKey);
+    }
+  }
+
   if (!firstUnreadNode && unreadDividerEl.parentNode === messagesContainer) {
     unreadDividerEl.remove();
   }
 
   let anchor = historyStatusEl.nextSibling;
   for (const msg of msgs) {
+    const dateEl = dateHeadersForMsg.get(msg.id);
+    if (dateEl) {
+      if (anchor !== dateEl) {
+        messagesContainer.insertBefore(dateEl, anchor);
+      } else {
+        anchor = anchor.nextSibling;
+      }
+    }
+
     const row = rowNodes.get(msg.id);
     if (row === firstUnreadNode) {
       unreadDividerEl.classList.remove("dismissing");
@@ -753,6 +824,7 @@ function renderMessages(opts = {}) {
         anchor = anchor.nextSibling;
       }
     }
+
     if (anchor !== row) {
       messagesContainer.insertBefore(row, anchor);
     } else {
@@ -780,7 +852,15 @@ function renderMessages(opts = {}) {
 
 function toggleReaction(msg, emoji) {
   const hasReacted = msg.reactions?.[emoji]?.[me];
-  set(ref(db, `chats/${roomPin}/messages/${msg.id}/reactions/${emoji}/${me}`), hasReacted ? null : true);
+  const nextVal = hasReacted ? null : true;
+  const msgDateKey = getDateKey(msg.ts);
+  const updates = {
+    [`chats/${roomPin}/messages/${msg.id}/reactions/${emoji}/${me}`]: nextVal
+  };
+  if (msgDateKey) {
+    updates[`chats/${roomPin}/messagesByDate/${msgDateKey}/${msg.id}/reactions/${emoji}/${me}`] = nextVal;
+  }
+  update(ref(db), updates);
 }
 
 function triggerReply(msg) {
@@ -886,11 +966,15 @@ async function sendMessage() {
         .map((k) => parseInt(k, 10))
         .filter((n) => !Number.isNaN(n));
       const nextNum = nums.length > 0 ? Math.max(...nums) + 1 : 1;
+      const msgDateKey = getDateKey(oldMsg.ts) || getDateKey(Date.now());
 
-      await update(ref(db, `chats/${roomPin}/messages/${editingMsgId}`), {
-        text,
-        edited: true,
-        [`previous/${nextNum}`]: oldMsg.text
+      await update(ref(db), {
+        [`chats/${roomPin}/messages/${editingMsgId}/text`]: text,
+        [`chats/${roomPin}/messages/${editingMsgId}/edited`]: true,
+        [`chats/${roomPin}/messages/${editingMsgId}/previous/${nextNum}`]: oldMsg.text,
+        [`chats/${roomPin}/messagesByDate/${msgDateKey}/${editingMsgId}/text`]: text,
+        [`chats/${roomPin}/messagesByDate/${msgDateKey}/${editingMsgId}/edited`]: true,
+        [`chats/${roomPin}/messagesByDate/${msgDateKey}/${editingMsgId}/previous/${nextNum}`]: oldMsg.text
       });
     }
     msgInput.value = "";
@@ -901,10 +985,15 @@ async function sendMessage() {
 
   dismissUnreadBar();
 
+  const newMsgRef = push(ref(db, `chats/${roomPin}/messages`));
+  const msgId = newMsgRef.key;
+  const nowDateKey = getDateKey(Date.now());
+
   const payload = {
     sender: me,
     text,
-    ts: serverTimestamp()
+    ts: serverTimestamp(),
+    date: nowDateKey
   };
   if (pendingImageBase64) payload.image = pendingImageBase64;
   if (replyingTo) payload.replyTo = replyingTo;
@@ -915,7 +1004,10 @@ async function sendMessage() {
   document.getElementById("image-preview-bar").classList.add("hidden");
   clearContext();
 
-  await push(ref(db, `chats/${roomPin}/messages`), payload);
+  await update(ref(db), {
+    [`chats/${roomPin}/messages/${msgId}`]: payload,
+    [`chats/${roomPin}/messagesByDate/${nowDateKey}/${msgId}`]: payload
+  });
 
   if (partnerToken && WORKER_URL.startsWith("http")) {
     fetch(WORKER_URL, {
@@ -961,6 +1053,24 @@ function escapeHtml(str) {
 
 function linkify(escapedStr) {
   return escapedStr.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+
+function getDateKey(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatDateDivider(ts) {
+  if (!ts) return "";
+  return new Date(ts).toLocaleDateString("en-GB", {
+    month: "long",
+    day: "numeric",
+    year: "numeric"
+  });
 }
 
 function formatTime(ts) {
