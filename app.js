@@ -1103,6 +1103,63 @@ function smoothScrollToRow(targetRow, durationMs = 660) {
   requestAnimationFrame(step);
 }
 
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildExactKeywordPattern(term) {
+  const variants = [term];
+  if (term.length > 1 && term.toLowerCase().endsWith("s")) {
+    variants.push(term.slice(0, -1));
+  }
+
+  const parts = variants.map((v) => {
+    const escaped = escapeRegex(v);
+    const startBoundary = /^[\p{L}\p{N}_]/u.test(v) ? "(?<![\\p{L}\\p{N}_])" : "";
+    const endBoundary = /[\p{L}\p{N}_]$/u.test(v) ? "(?![\\p{L}\\p{N}_])" : "";
+    return `${startBoundary}${escaped}${endBoundary}`;
+  });
+
+  return `(?:${parts.join("|")})`;
+}
+
+function buildOrderedSearchRegex(terms) {
+  const pattern = terms
+    .map((term) => `(${buildExactKeywordPattern(term)})`)
+    .join("([\\s\\S]*?)");
+  return new RegExp(pattern, "iu");
+}
+
+function highlightOrderedMatches(text, terms) {
+  const globalSeqRegex = new RegExp(
+    terms.map((term) => `(${buildExactKeywordPattern(term)})`).join("([\\s\\S]*?)"),
+    "giu"
+  );
+
+  let result = "";
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(globalSeqRegex)) {
+    const start = match.index;
+    result += escapeHtml(text.slice(lastIndex, start));
+
+    // Odd capture groups are matched keywords; even capture groups are text in between
+    for (let i = 1; i < match.length; i++) {
+      const segment = match[i] || "";
+      if (i % 2 === 1) {
+        result += `<mark class="search-hl">${escapeHtml(segment)}</mark>`;
+      } else {
+        result += escapeHtml(segment);
+      }
+    }
+
+    lastIndex = start + match[0].length;
+  }
+
+  result += escapeHtml(text.slice(lastIndex));
+  return result;
+}
+
 function runSearch() {
   const rawQuery = searchInput.value.trim();
   if (!rawQuery) {
@@ -1111,7 +1168,8 @@ function runSearch() {
     return;
   }
 
-  const terms = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = rawQuery.split(/\s+/).filter(Boolean);
+  const orderedRegex = buildOrderedSearchRegex(terms);
 
   // Merge latest live messages into searchCorpus
   for (const [id, msg] of allMsgs.entries()) {
@@ -1121,8 +1179,7 @@ function runSearch() {
   const matches = [];
   for (const msg of searchCorpus.values()) {
     if (!msg.text) continue;
-    const lowerText = msg.text.toLowerCase();
-    if (terms.every((term) => lowerText.includes(term))) {
+    if (orderedRegex.test(msg.text)) {
       matches.push(msg);
     }
   }
@@ -1156,7 +1213,7 @@ function runSearch() {
           <span class="msg-author">${escapeHtml(senderName)}</span>
           <span class="search-result-time">${escapeHtml(dateTimeLabel)}</span>
         </div>
-        <div class="search-result-text">${highlightKeywords(msg.text, terms)}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>
+        <div class="search-result-text">${highlightOrderedMatches(msg.text, terms)}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>
       </div>
     `;
 
@@ -1178,16 +1235,6 @@ function runSearch() {
 
   searchResults.innerHTML = "";
   searchResults.appendChild(frag);
-}
-
-function highlightKeywords(text, terms) {
-  const escaped = escapeHtml(text);
-  const pattern = terms
-    .map((t) => escapeHtml(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .sort((a, b) => b.length - a.length)
-    .join("|");
-  if (!pattern) return escaped;
-  return escaped.replace(new RegExp(`(${pattern})`, "gi"), '<mark class="search-hl">$1</mark>');
 }
 
 function formatSearchTimestamp(ts, fallbackDateKey = "") {
