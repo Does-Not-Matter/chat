@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=17" />
+  <link rel="stylesheet" href="./style.css?v=18" />
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -94,7 +94,7 @@
       </div>
     </footer>
 
-    <!-- SLIDE-IN SEARCH PAGE -->
+    <!-- SLIDE-IN SEARCH PAGE (FROM RIGHT) -->
     <section id="search-screen" class="search-screen" aria-hidden="true">
       <header class="topbar search-topbar">
         <div class="partner-info">
@@ -111,11 +111,14 @@
       </header>
 
       <div class="search-box-wrap">
-        <div class="search-input-box">
+        <div id="search-input-box" class="search-input-box">
           <span class="search-box-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <svg class="icon-search" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="7"></circle>
               <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+            </svg>
+            <svg class="icon-spinner" width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <circle class="spinner-arc" cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></circle>
             </svg>
           </span>
           <input type="text" id="search-input" placeholder="Search messages..." autocomplete="off" />
@@ -130,6 +133,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=17"></script>
+  <script type="module" src="./app.js?v=18"></script>
 </body>
 </html>
