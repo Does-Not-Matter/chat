@@ -266,6 +266,30 @@ body {
   padding: 10px 14px 8px;
 }
 
+/* SUBTLE DISCORD DATE DIVIDER */
+.date-divider {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin: 16px 16px 6px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  user-select: none;
+}
+.date-divider::before,
+.date-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.date-divider span {
+  padding: 0 10px;
+  line-height: 1;
+}
+
 .unread-divider {
   display: flex;
   align-items: center;
@@ -324,6 +348,11 @@ body {
 .msg-row.first-in-group {
   margin-top: 14px;
   padding-top: 3px;
+}
+
+.date-divider + .msg-row.first-in-group,
+.unread-divider + .msg-row.first-in-group {
+  margin-top: 4px;
 }
 
 .msg-row:active, .msg-row.selected {
