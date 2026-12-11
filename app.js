@@ -1,8 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase, ref, push, set, update, get,
-  onValue, onChildChanged, onChildRemoved,
-  onDisconnect, serverTimestamp, query, orderByKey, limitToLast, endBefore
+  onValue, onDisconnect, serverTimestamp, query, orderByKey, limitToLast, endBefore
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 
@@ -25,7 +24,8 @@ const USERS = {
   pratishtha: { name: "Pratishtha", color: "#0d9488" }
 };
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
-const PAGE_SIZE = 50;
+const LIVE_DATE_BUCKETS = 3;
+const OLDER_DATE_BUCKETS = 2;
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -51,6 +51,8 @@ let typingTimeout = null;
 const allMsgs = new Map();
 const rowNodes = new Map();
 const dateNodes = new Map();
+const watchedOlderFolders = new Set();
+let oldestLoadedDateKey = null;
 let isLoadingHistory = false;
 let hasMoreHistory = true;
 let initialLoadDone = false;
@@ -163,41 +165,47 @@ async function startChat() {
   document.getElementById("partner-name").textContent = USERS[partner].name;
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
+  await migrateMessagesToDateStructure();
   await setupPresence();
   setupAvatars();
   setupMessagesStream();
-  syncMessagesByDate();
 
   if (isStandaloneApp()) {
     setupPushNotifications();
   }
 }
 
-// One-time automatic backfill categorizing existing DB messages under messagesByDate/YYYY-MM-DD
-async function syncMessagesByDate() {
+// Removes duplicate messagesByDate and organizes flat messages into messages/YYYY-MM-DD/<msgId>
+async function migrateMessagesToDateStructure() {
   try {
-    const byDateRef = ref(db, `chats/${roomPin}/messagesByDate`);
-    const existingSnap = await get(byDateRef);
-    if (existingSnap.exists()) return;
-
-    const allSnap = await get(ref(db, `chats/${roomPin}/messages`));
-    if (!allSnap.exists()) return;
-
+    const rootChatRef = ref(db, `chats/${roomPin}`);
     const updates = {};
-    allSnap.forEach((child) => {
-      const val = child.val();
-      const dateKey = getDateKey(val?.ts) || "unknown-date";
-      updates[`chats/${roomPin}/messagesByDate/${dateKey}/${child.key}`] = {
-        ...val,
-        date: dateKey
-      };
-      if (!val.date) {
-        updates[`chats/${roomPin}/messages/${child.key}/date`] = dateKey;
-      }
-    });
+
+    const byDateSnap = await get(ref(db, `chats/${roomPin}/messagesByDate`));
+    if (byDateSnap.exists()) {
+      updates["messagesByDate"] = null;
+    }
+
+    const msgsSnap = await get(ref(db, `chats/${roomPin}/messages`));
+    if (msgsSnap.exists()) {
+      const dateFolderPattern = /^\d{4}-\d{2}-\d{2}$/;
+      msgsSnap.forEach((child) => {
+        const key = child.key;
+        if (!dateFolderPattern.test(key) && key !== "unknown-date") {
+          const val = child.val();
+          if (val && typeof val === "object") {
+            const dateKey = getDateKey(val.ts) || "unknown-date";
+            const cleanVal = { ...val };
+            delete cleanVal.date;
+            updates[`messages/${dateKey}/${key}`] = cleanVal;
+            updates[`messages/${key}`] = null;
+          }
+        }
+      });
+    }
 
     if (Object.keys(updates).length > 0) {
-      await update(ref(db), updates);
+      await update(rootChatRef, updates);
     }
   } catch (_) {}
 }
@@ -323,23 +331,61 @@ function dismissUnreadBar() {
   }
 }
 
-// 2. Messages Stream & Sequential Scroll History
+function ingestDateBucket(dateKey, bucketVal, addedIds = null) {
+  const incomingIds = new Set();
+  if (bucketVal && typeof bucketVal === "object") {
+    for (const [msgId, msgData] of Object.entries(bucketVal)) {
+      if (!msgData || typeof msgData !== "object") continue;
+      incomingIds.add(msgId);
+      if (!allMsgs.has(msgId) && addedIds) {
+        addedIds.add(msgId);
+      }
+      allMsgs.set(msgId, { id: msgId, _dateKey: dateKey, ...msgData });
+    }
+  }
+
+  for (const [existingId, existingMsg] of allMsgs.entries()) {
+    if (existingMsg._dateKey === dateKey && !incomingIds.has(existingId)) {
+      allMsgs.delete(existingId);
+    }
+  }
+}
+
+function watchOlderDateFolder(dateKey) {
+  if (watchedOlderFolders.has(dateKey)) return;
+  watchedOlderFolders.add(dateKey);
+
+  onValue(ref(db, `chats/${roomPin}/messages/${dateKey}`), (snap) => {
+    ingestDateBucket(dateKey, snap.val());
+    renderMessages();
+  });
+}
+
+// 2. Date-Bucketed Messages Stream & Sequential Scroll History
 function setupMessagesStream() {
   const msgsRef = ref(db, `chats/${roomPin}/messages`);
-  const liveQuery = query(msgsRef, orderByKey(), limitToLast(PAGE_SIZE));
+  const liveQuery = query(msgsRef, orderByKey(), limitToLast(LIVE_DATE_BUCKETS));
 
   onValue(liveQuery, (snap) => {
-    if (!initialLoadDone && snap.size < PAGE_SIZE) {
+    if (!initialLoadDone && snap.size < LIVE_DATE_BUCKETS) {
       hasMoreHistory = false;
     }
 
     const addedIds = new Set();
-    snap.forEach((child) => {
-      if (!allMsgs.has(child.key) && initialLoadDone) {
-        addedIds.add(child.key);
-      }
-      allMsgs.set(child.key, { id: child.key, ...child.val() });
+    const bucketKeys = [];
+
+    snap.forEach((dateChild) => {
+      const dateKey = dateChild.key;
+      bucketKeys.push(dateKey);
+      ingestDateBucket(dateKey, dateChild.val(), initialLoadDone ? addedIds : null);
     });
+
+    if (bucketKeys.length > 0) {
+      const earliestInLive = bucketKeys[0];
+      if (!oldestLoadedDateKey || earliestInLive < oldestLoadedDateKey) {
+        oldestLoadedDateKey = earliestInLive;
+      }
+    }
 
     const sorted = getSortedMessages();
     if (sorted.length > 0) {
@@ -355,20 +401,6 @@ function setupMessagesStream() {
     initialLoadDone = true;
   });
 
-  onChildChanged(msgsRef, (snap) => {
-    if (allMsgs.has(snap.key)) {
-      allMsgs.set(snap.key, { id: snap.key, ...snap.val() });
-      renderMessages();
-    }
-  });
-
-  onChildRemoved(msgsRef, (snap) => {
-    if (allMsgs.has(snap.key)) {
-      allMsgs.delete(snap.key);
-      renderMessages();
-    }
-  });
-
   messagesContainer.addEventListener("scroll", () => {
     if (messagesContainer.scrollTop <= 60 && !isLoadingHistory && hasMoreHistory) {
       loadOlderMessages();
@@ -377,40 +409,51 @@ function setupMessagesStream() {
 }
 
 async function loadOlderMessages() {
-  const sorted = getSortedMessages();
-  if (sorted.length === 0) return;
+  if (!oldestLoadedDateKey) return;
 
   isLoadingHistory = true;
-  const oldestId = sorted[0].id;
-  updateHistoryStatus(sorted.length);
+  updateHistoryStatus(allMsgs.size);
 
   const prevScrollHeight = messagesContainer.scrollHeight;
   const prevScrollTop = messagesContainer.scrollTop;
 
   try {
     const msgsRef = ref(db, `chats/${roomPin}/messages`);
-    const olderQuery = query(msgsRef, orderByKey(), endBefore(oldestId), limitToLast(PAGE_SIZE));
+    const olderQuery = query(msgsRef, orderByKey(), endBefore(oldestLoadedDateKey), limitToLast(OLDER_DATE_BUCKETS));
     const snap = await get(olderQuery);
 
-    if (snap.size < PAGE_SIZE) {
+    if (snap.size < OLDER_DATE_BUCKETS) {
       hasMoreHistory = false;
     }
 
-    snap.forEach((child) => {
-      allMsgs.set(child.key, { id: child.key, ...child.val() });
+    const fetchedKeys = [];
+    snap.forEach((dateChild) => {
+      const dateKey = dateChild.key;
+      fetchedKeys.push(dateKey);
+      ingestDateBucket(dateKey, dateChild.val());
+      watchOlderDateFolder(dateKey);
     });
+
+    if (fetchedKeys.length > 0) {
+      oldestLoadedDateKey = fetchedKeys[0];
+    }
 
     isLoadingHistory = false;
     renderMessages({ preserveScroll: true, prevScrollHeight, prevScrollTop });
   } catch (_) {
     isLoadingHistory = false;
-    updateHistoryStatus(sorted.length);
+    updateHistoryStatus(allMsgs.size);
   }
 }
 
-// Strict ASCII key sort matching Firebase RTDB orderByKey()
+// Strict ASCII sort by date folder then Firebase push ID
 function getSortedMessages() {
-  return Array.from(allMsgs.values()).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return Array.from(allMsgs.values()).sort((a, b) => {
+    if (a._dateKey !== b._dateKey) {
+      return a._dateKey < b._dateKey ? -1 : 1;
+    }
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
 }
 
 function getOrCreateDateDivider(dateKey, ts) {
@@ -419,7 +462,7 @@ function getOrCreateDateDivider(dateKey, ts) {
   }
   const el = document.createElement("div");
   el.className = "date-divider";
-  el.innerHTML = `<span>${formatDateDivider(ts)}</span>`;
+  el.innerHTML = `<span>${formatDateDivider(ts, dateKey)}</span>`;
   dateNodes.set(dateKey, el);
   return el;
 }
@@ -745,8 +788,8 @@ function renderMessages(opts = {}) {
 
   msgs.forEach((msg, idx) => {
     const prev = msgs[idx - 1];
-    const msgDateKey = getDateKey(msg.ts);
-    const prevDateKey = prev ? getDateKey(prev.ts) : "";
+    const msgDateKey = msg._dateKey || getDateKey(msg.ts);
+    const prevDateKey = prev ? (prev._dateKey || getDateKey(prev.ts)) : "";
     const isNewDate = Boolean(msgDateKey && msgDateKey !== prevDateKey);
 
     if (isNewDate) {
@@ -792,7 +835,6 @@ function renderMessages(opts = {}) {
     }
   });
 
-  // Remove any obsolete date dividers
   for (const [dateKey, el] of dateNodes.entries()) {
     if (!activeDateKeys.has(dateKey)) {
       el.remove();
@@ -852,15 +894,8 @@ function renderMessages(opts = {}) {
 
 function toggleReaction(msg, emoji) {
   const hasReacted = msg.reactions?.[emoji]?.[me];
-  const nextVal = hasReacted ? null : true;
-  const msgDateKey = getDateKey(msg.ts);
-  const updates = {
-    [`chats/${roomPin}/messages/${msg.id}/reactions/${emoji}/${me}`]: nextVal
-  };
-  if (msgDateKey) {
-    updates[`chats/${roomPin}/messagesByDate/${msgDateKey}/${msg.id}/reactions/${emoji}/${me}`] = nextVal;
-  }
-  update(ref(db), updates);
+  const msgDateKey = msg._dateKey || getDateKey(msg.ts);
+  set(ref(db, `chats/${roomPin}/messages/${msgDateKey}/${msg.id}/reactions/${emoji}/${me}`), hasReacted ? null : true);
 }
 
 function triggerReply(msg) {
@@ -966,15 +1001,12 @@ async function sendMessage() {
         .map((k) => parseInt(k, 10))
         .filter((n) => !Number.isNaN(n));
       const nextNum = nums.length > 0 ? Math.max(...nums) + 1 : 1;
-      const msgDateKey = getDateKey(oldMsg.ts) || getDateKey(Date.now());
+      const msgDateKey = oldMsg._dateKey || getDateKey(oldMsg.ts);
 
-      await update(ref(db), {
-        [`chats/${roomPin}/messages/${editingMsgId}/text`]: text,
-        [`chats/${roomPin}/messages/${editingMsgId}/edited`]: true,
-        [`chats/${roomPin}/messages/${editingMsgId}/previous/${nextNum}`]: oldMsg.text,
-        [`chats/${roomPin}/messagesByDate/${msgDateKey}/${editingMsgId}/text`]: text,
-        [`chats/${roomPin}/messagesByDate/${msgDateKey}/${editingMsgId}/edited`]: true,
-        [`chats/${roomPin}/messagesByDate/${msgDateKey}/${editingMsgId}/previous/${nextNum}`]: oldMsg.text
+      await update(ref(db, `chats/${roomPin}/messages/${msgDateKey}/${editingMsgId}`), {
+        text,
+        edited: true,
+        [`previous/${nextNum}`]: oldMsg.text
       });
     }
     msgInput.value = "";
@@ -985,15 +1017,13 @@ async function sendMessage() {
 
   dismissUnreadBar();
 
-  const newMsgRef = push(ref(db, `chats/${roomPin}/messages`));
-  const msgId = newMsgRef.key;
   const nowDateKey = getDateKey(Date.now());
+  const newMsgRef = push(ref(db, `chats/${roomPin}/messages/${nowDateKey}`));
 
   const payload = {
     sender: me,
     text,
-    ts: serverTimestamp(),
-    date: nowDateKey
+    ts: serverTimestamp()
   };
   if (pendingImageBase64) payload.image = pendingImageBase64;
   if (replyingTo) payload.replyTo = replyingTo;
@@ -1004,10 +1034,7 @@ async function sendMessage() {
   document.getElementById("image-preview-bar").classList.add("hidden");
   clearContext();
 
-  await update(ref(db), {
-    [`chats/${roomPin}/messages/${msgId}`]: payload,
-    [`chats/${roomPin}/messagesByDate/${nowDateKey}/${msgId}`]: payload
-  });
+  await set(newMsgRef, payload);
 
   if (partnerToken && WORKER_URL.startsWith("http")) {
     fetch(WORKER_URL, {
@@ -1064,13 +1091,23 @@ function getDateKey(ts) {
   return `${y}-${m}-${day}`;
 }
 
-function formatDateDivider(ts) {
-  if (!ts) return "";
-  return new Date(ts).toLocaleDateString("en-GB", {
-    month: "long",
-    day: "numeric",
-    year: "numeric"
-  });
+function formatDateDivider(ts, fallbackDateKey = "") {
+  if (ts) {
+    return new Date(ts).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "long",
+      year: "numeric"
+    });
+  }
+  if (fallbackDateKey && /^\d{4}-\d{2}-\d{2}$/.test(fallbackDateKey)) {
+    const [y, m, d] = fallbackDateKey.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "long",
+      year: "numeric"
+    });
+  }
+  return "";
 }
 
 function formatTime(ts) {
