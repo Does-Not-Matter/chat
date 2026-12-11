@@ -26,7 +26,7 @@ const USERS = {
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
 const LIVE_DATE_BUCKETS = 3;
 const OLDER_DATE_BUCKETS = 2;
-const SEARCH_DEBOUNCE_MS = 1700;
+const SEARCH_DEBOUNCE_MS = 1000;
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
