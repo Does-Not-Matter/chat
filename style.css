@@ -347,7 +347,7 @@ body {
   padding: 2px 16px;
   position: relative;
   user-select: none;
-  transition: background 0.25s ease;
+  transition: background 0.29s ease;
 }
 
 .msg-row.msg-enter {
@@ -753,7 +753,7 @@ body {
   color: var(--text-muted);
 }
 
-/* SLIDE-IN SEARCH PAGE (FROM LEFT) */
+/* SLIDE-IN SEARCH PAGE (FROM RIGHT) */
 .search-screen {
   position: fixed;
   inset: 0;
@@ -761,10 +761,10 @@ body {
   background: var(--bg-ash);
   display: flex;
   flex-direction: column;
-  transform: translateX(-100%);
+  transform: translateX(100%);
   visibility: hidden;
   pointer-events: none;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.22s;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.26s;
   will-change: transform;
 }
 
@@ -798,6 +798,9 @@ body {
 }
 
 .search-box-icon {
+  position: relative;
+  width: 16px;
+  height: 16px;
   color: var(--text-muted);
   display: inline-flex;
   align-items: center;
@@ -805,6 +808,62 @@ body {
   flex-shrink: 0;
   pointer-events: none;
   user-select: none;
+}
+
+.search-box-icon .icon-search,
+.search-box-icon .icon-spinner {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.search-box-icon .icon-search {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.search-box-icon .icon-spinner {
+  opacity: 0;
+  transform: scale(0.75);
+  color: #7983f5;
+}
+
+.search-input-box.buffering .icon-search {
+  opacity: 0;
+  transform: scale(0.75);
+}
+
+.search-input-box.buffering .icon-spinner {
+  opacity: 1;
+  transform: scale(1);
+  animation: spinnerRotate 1.35s linear infinite;
+}
+
+.search-input-box.buffering .spinner-arc {
+  stroke-dasharray: 1, 60;
+  stroke-dashoffset: 0;
+  animation: spinnerDash 1.35s ease-in-out infinite;
+}
+
+@keyframes spinnerRotate {
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spinnerDash {
+  0% {
+    stroke-dasharray: 1, 60;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 40, 60;
+    stroke-dashoffset: -13;
+  }
+  100% {
+    stroke-dasharray: 40, 60;
+    stroke-dashoffset: -53.4;
+  }
 }
 
 #search-input {
