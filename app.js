@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase, ref, push, set, update, get,
-  onValue, onDisconnect, serverTimestamp, query, orderByKey, limitToLast, endBefore
+  onValue, onDisconnect, serverTimestamp, query, orderByKey, limitToLast, endBefore, startAt, endAt
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 
@@ -26,6 +26,7 @@ const USERS = {
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
 const LIVE_DATE_BUCKETS = 3;
 const OLDER_DATE_BUCKETS = 2;
+const SEARCH_DEBOUNCE_MS = 1700;
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -57,10 +58,11 @@ let isLoadingHistory = false;
 let hasMoreHistory = true;
 let initialLoadDone = false;
 
-// Search Index Cache
+// Search Index Cache & Debounce
 const searchCorpus = new Map();
 let searchIndexFetched = false;
 let isFetchingSearch = false;
+let searchDebounceTimer = null;
 
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
@@ -76,6 +78,7 @@ const avatarInput = document.getElementById("avatar-input");
 const searchScreen = document.getElementById("search-screen");
 const openSearchBtn = document.getElementById("open-search-btn");
 const closeSearchBtn = document.getElementById("close-search-btn");
+const searchInputBox = document.getElementById("search-input-box");
 const searchInput = document.getElementById("search-input");
 const searchClearBtn = document.getElementById("search-clear-btn");
 const searchMeta = document.getElementById("search-meta");
@@ -296,7 +299,7 @@ function setupAvatars() {
   onValue(ref(db, `chats/${roomPin}/avatars`), (snap) => {
     avatars = snap.val() || {};
     renderMessages();
-    if (searchScreen.classList.contains("open")) {
+    if (searchScreen.classList.contains("open") && searchInput.value.trim() && !searchDebounceTimer) {
       runSearch();
     }
   });
@@ -419,7 +422,7 @@ function setupMessagesStream() {
       smoothScroll: initialLoadDone && addedIds.size > 0,
       addedIds
     });
-    if (searchScreen.classList.contains("open") && searchInput.value.trim()) {
+    if (searchScreen.classList.contains("open") && searchInput.value.trim() && !searchDebounceTimer) {
       runSearch();
     }
     initialLoadDone = true;
@@ -468,6 +471,36 @@ async function loadOlderMessages() {
     isLoadingHistory = false;
     updateHistoryStatus(allMsgs.size);
   }
+}
+
+async function ensureDateBucketLoaded(targetDateKey) {
+  if (!targetDateKey || (oldestLoadedDateKey && targetDateKey >= oldestLoadedDateKey)) {
+    return;
+  }
+
+  try {
+    const msgsRef = ref(db, `chats/${roomPin}/messages`);
+    const rangeQuery = query(
+      msgsRef,
+      orderByKey(),
+      startAt(targetDateKey),
+      endAt(oldestLoadedDateKey)
+    );
+    const snap = await get(rangeQuery);
+    const fetchedKeys = [];
+
+    snap.forEach((dateChild) => {
+      const dateKey = dateChild.key;
+      fetchedKeys.push(dateKey);
+      ingestDateBucket(dateKey, dateChild.val());
+      watchOlderDateFolder(dateKey);
+    });
+
+    if (fetchedKeys.length > 0 && fetchedKeys[0] < oldestLoadedDateKey) {
+      oldestLoadedDateKey = fetchedKeys[0];
+    }
+    renderMessages();
+  } catch (_) {}
 }
 
 // Strict ASCII sort by date folder then Firebase push ID
@@ -916,16 +949,19 @@ function renderMessages(opts = {}) {
   }
 }
 
-// 3. Slide-In Search Page (Latest to Oldest)
+// 3. Slide-In Search Page (From Right, Debounced + Single-Line Arc Spinner)
+function setSearchBuffering(isBuffering) {
+  searchInputBox.classList.toggle("buffering", isBuffering);
+}
+
 function setupSearch() {
-  openSearchBtn.addEventListener("click", async () => {
+  openSearchBtn.addEventListener("click", () => {
     searchScreen.classList.add("open");
     searchScreen.setAttribute("aria-hidden", "false");
-    setTimeout(() => searchInput.focus(), 180);
+    setTimeout(() => searchInput.focus(), 200);
 
     if (!searchIndexFetched && !isFetchingSearch) {
-      await loadFullSearchCorpus();
-      if (searchInput.value.trim()) runSearch();
+      loadFullSearchCorpus();
     }
   });
 
@@ -938,11 +974,38 @@ function setupSearch() {
   });
 
   searchInput.addEventListener("input", () => {
-    searchClearBtn.classList.toggle("hidden", !searchInput.value);
-    runSearch();
+    const hasValue = Boolean(searchInput.value);
+    searchClearBtn.classList.toggle("hidden", !hasValue);
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+
+    if (!searchInput.value.trim()) {
+      setSearchBuffering(false);
+      searchMeta.textContent = "";
+      searchResults.innerHTML = '<div class="search-empty">Type keywords to search across all messages</div>';
+      return;
+    }
+
+    setSearchBuffering(true);
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null;
+      executeDebouncedSearch();
+    }, SEARCH_DEBOUNCE_MS);
+  });
+
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && searchInput.value.trim()) {
+      e.preventDefault();
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+      executeDebouncedSearch();
+    }
   });
 
   searchClearBtn.addEventListener("click", () => {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+    setSearchBuffering(false);
     searchInput.value = "";
     searchClearBtn.classList.add("hidden");
     searchMeta.textContent = "";
@@ -952,16 +1015,47 @@ function setupSearch() {
 }
 
 function closeSearch() {
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = null;
+  setSearchBuffering(false);
   searchScreen.classList.remove("open");
   searchScreen.setAttribute("aria-hidden", "true");
   searchInput.blur();
 }
 
+async function executeDebouncedSearch() {
+  if (!searchInput.value.trim()) {
+    setSearchBuffering(false);
+    return;
+  }
+
+  setSearchBuffering(true);
+  if (!searchIndexFetched) {
+    if (!isFetchingSearch) {
+      await loadFullSearchCorpus();
+    } else {
+      await waitForSearchCorpus();
+    }
+  }
+
+  if (searchInput.value.trim()) {
+    runSearch();
+  }
+  setSearchBuffering(false);
+}
+
+function waitForSearchCorpus() {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!isFetchingSearch) resolve();
+      else setTimeout(check, 60);
+    };
+    check();
+  });
+}
+
 async function loadFullSearchCorpus() {
   isFetchingSearch = true;
-  if (searchInput.value.trim()) {
-    searchMeta.textContent = "Loading full history...";
-  }
   try {
     const snap = await get(ref(db, `chats/${roomPin}/messages`));
     if (snap.exists()) {
@@ -981,6 +1075,32 @@ async function loadFullSearchCorpus() {
   } finally {
     isFetchingSearch = false;
   }
+}
+
+function smoothScrollToRow(targetRow, durationMs = 660) {
+  const containerRect = messagesContainer.getBoundingClientRect();
+  const rowRect = targetRow.getBoundingClientRect();
+  const startTop = messagesContainer.scrollTop;
+  const offsetToCenter = rowRect.top - containerRect.top - (containerRect.height / 2) + (rowRect.height / 2);
+  const maxScroll = messagesContainer.scrollHeight - messagesContainer.clientHeight;
+  const targetTop = Math.max(0, Math.min(startTop + offsetToCenter, maxScroll));
+  const delta = targetTop - startTop;
+
+  if (Math.abs(delta) < 2) return;
+
+  const startTime = performance.now();
+  const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+  function step(now) {
+    const elapsed = now - startTime;
+    const progress = Math.min(elapsed / durationMs, 1);
+    messagesContainer.scrollTop = startTop + delta * easeInOutCubic(progress);
+    if (progress < 1) {
+      requestAnimationFrame(step);
+    }
+  }
+
+  requestAnimationFrame(step);
 }
 
 function runSearch() {
@@ -1015,11 +1135,6 @@ function runSearch() {
     return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
   });
 
-  if (isFetchingSearch && matches.length === 0) {
-    searchMeta.textContent = "Searching...";
-    return;
-  }
-
   searchMeta.textContent = `${matches.length} ${matches.length === 1 ? "result" : "results"}`;
 
   if (matches.length === 0) {
@@ -1045,13 +1160,16 @@ function runSearch() {
       </div>
     `;
 
-    card.addEventListener("click", () => {
+    card.addEventListener("click", async () => {
+      closeSearch();
+      if (!rowNodes.has(msg.id) && msg._dateKey) {
+        await ensureDateBucketLoaded(msg._dateKey);
+      }
       const targetRow = rowNodes.get(msg.id);
       if (targetRow) {
-        closeSearch();
-        targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        smoothScrollToRow(targetRow, 660);
         targetRow.classList.add("jump-flash");
-        setTimeout(() => targetRow.classList.remove("jump-flash"), 1400);
+        setTimeout(() => targetRow.classList.remove("jump-flash"), 1645);
       }
     });
 
