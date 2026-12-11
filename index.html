@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=14" />
+  <link rel="stylesheet" href="./style.css?v=17" />
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -45,6 +45,12 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button type="button" id="open-search-btn" class="icon-btn search-trigger-btn" title="Search Messages" aria-label="Search Messages">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+          </svg>
+        </button>
         <span class="mini-brand">chat4two</span>
         <button type="button" id="notif-btn" class="icon-btn hidden" title="Enable Push Notifications">🔔</button>
       </div>
@@ -87,8 +93,43 @@
         <button type="button" id="send-btn" class="send-btn">➤</button>
       </div>
     </footer>
+
+    <!-- SLIDE-IN SEARCH PAGE -->
+    <section id="search-screen" class="search-screen" aria-hidden="true">
+      <header class="topbar search-topbar">
+        <div class="partner-info">
+          <button type="button" id="close-search-btn" class="icon-btn" title="Back to Chat" aria-label="Back to Chat">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+          <div class="partner-name">Search</div>
+        </div>
+        <div class="topbar-actions">
+          <span class="mini-brand">chat4two</span>
+        </div>
+      </header>
+
+      <div class="search-box-wrap">
+        <div class="search-input-box">
+          <span class="search-box-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+            </svg>
+          </span>
+          <input type="text" id="search-input" placeholder="Search messages..." autocomplete="off" />
+          <button type="button" id="search-clear-btn" class="search-clear-btn hidden" aria-label="Clear search">✕</button>
+        </div>
+        <div id="search-meta" class="search-meta"></div>
+      </div>
+
+      <div id="search-results" class="search-results">
+        <div class="search-empty">Type keywords to search across all messages</div>
+      </div>
+    </section>
   </div>
 
-  <script type="module" src="./app.js?v=16"></script>
+  <script type="module" src="./app.js?v=17"></script>
 </body>
 </html>
