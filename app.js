@@ -57,6 +57,11 @@ let isLoadingHistory = false;
 let hasMoreHistory = true;
 let initialLoadDone = false;
 
+// Search Index Cache
+const searchCorpus = new Map();
+let searchIndexFetched = false;
+let isFetchingSearch = false;
+
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
 const appScreen = document.getElementById("app-screen");
@@ -66,6 +71,15 @@ const loginError = document.getElementById("login-error");
 const messagesContainer = document.getElementById("messages-container");
 const msgInput = document.getElementById("msg-input");
 const avatarInput = document.getElementById("avatar-input");
+
+// Search DOM Elements
+const searchScreen = document.getElementById("search-screen");
+const openSearchBtn = document.getElementById("open-search-btn");
+const closeSearchBtn = document.getElementById("close-search-btn");
+const searchInput = document.getElementById("search-input");
+const searchClearBtn = document.getElementById("search-clear-btn");
+const searchMeta = document.getElementById("search-meta");
+const searchResults = document.getElementById("search-results");
 
 // Persistent structural nodes inside messagesContainer
 const historyStatusEl = document.createElement("div");
@@ -169,13 +183,14 @@ async function startChat() {
   await setupPresence();
   setupAvatars();
   setupMessagesStream();
+  setupSearch();
 
   if (isStandaloneApp()) {
     setupPushNotifications();
   }
 }
 
-// Removes duplicate messagesByDate and organizes flat messages into messages/YYYY-MM-DD/<msgId>
+// Organizes any flat messages directly into messages/YYYY-MM-DD/<msgId>
 async function migrateMessagesToDateStructure() {
   try {
     const rootChatRef = ref(db, `chats/${roomPin}`);
@@ -281,6 +296,9 @@ function setupAvatars() {
   onValue(ref(db, `chats/${roomPin}/avatars`), (snap) => {
     avatars = snap.val() || {};
     renderMessages();
+    if (searchScreen.classList.contains("open")) {
+      runSearch();
+    }
   });
 
   avatarInput.addEventListener("change", (e) => {
@@ -340,13 +358,16 @@ function ingestDateBucket(dateKey, bucketVal, addedIds = null) {
       if (!allMsgs.has(msgId) && addedIds) {
         addedIds.add(msgId);
       }
-      allMsgs.set(msgId, { id: msgId, _dateKey: dateKey, ...msgData });
+      const record = { id: msgId, _dateKey: dateKey, ...msgData };
+      allMsgs.set(msgId, record);
+      searchCorpus.set(msgId, record);
     }
   }
 
   for (const [existingId, existingMsg] of allMsgs.entries()) {
     if (existingMsg._dateKey === dateKey && !incomingIds.has(existingId)) {
       allMsgs.delete(existingId);
+      searchCorpus.delete(existingId);
     }
   }
 }
@@ -398,6 +419,9 @@ function setupMessagesStream() {
       smoothScroll: initialLoadDone && addedIds.size > 0,
       addedIds
     });
+    if (searchScreen.classList.contains("open") && searchInput.value.trim()) {
+      runSearch();
+    }
     initialLoadDone = true;
   });
 
@@ -467,9 +491,9 @@ function getOrCreateDateDivider(dateKey, ts) {
   return el;
 }
 
-function renderAvatarHtml(sender) {
+function renderAvatarHtml(sender, interactive = true) {
   const userInfo = USERS[sender] || { name: sender, color: "#5865f2" };
-  const isMe = sender === me;
+  const isMe = interactive && sender === me;
   const mineClass = isMe ? "mine" : "";
   const titleAttr = isMe ? 'title="Tap to change profile picture"' : "";
 
@@ -892,6 +916,172 @@ function renderMessages(opts = {}) {
   }
 }
 
+// 3. Slide-In Search Page (Latest to Oldest)
+function setupSearch() {
+  openSearchBtn.addEventListener("click", async () => {
+    searchScreen.classList.add("open");
+    searchScreen.setAttribute("aria-hidden", "false");
+    setTimeout(() => searchInput.focus(), 180);
+
+    if (!searchIndexFetched && !isFetchingSearch) {
+      await loadFullSearchCorpus();
+      if (searchInput.value.trim()) runSearch();
+    }
+  });
+
+  closeSearchBtn.addEventListener("click", closeSearch);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && searchScreen.classList.contains("open")) {
+      closeSearch();
+    }
+  });
+
+  searchInput.addEventListener("input", () => {
+    searchClearBtn.classList.toggle("hidden", !searchInput.value);
+    runSearch();
+  });
+
+  searchClearBtn.addEventListener("click", () => {
+    searchInput.value = "";
+    searchClearBtn.classList.add("hidden");
+    searchMeta.textContent = "";
+    searchResults.innerHTML = '<div class="search-empty">Type keywords to search across all messages</div>';
+    searchInput.focus();
+  });
+}
+
+function closeSearch() {
+  searchScreen.classList.remove("open");
+  searchScreen.setAttribute("aria-hidden", "true");
+  searchInput.blur();
+}
+
+async function loadFullSearchCorpus() {
+  isFetchingSearch = true;
+  if (searchInput.value.trim()) {
+    searchMeta.textContent = "Loading full history...";
+  }
+  try {
+    const snap = await get(ref(db, `chats/${roomPin}/messages`));
+    if (snap.exists()) {
+      snap.forEach((dateChild) => {
+        const dateKey = dateChild.key;
+        const bucketVal = dateChild.val();
+        if (bucketVal && typeof bucketVal === "object") {
+          for (const [msgId, msgData] of Object.entries(bucketVal)) {
+            if (!msgData || typeof msgData !== "object") continue;
+            searchCorpus.set(msgId, { id: msgId, _dateKey: dateKey, ...msgData });
+          }
+        }
+      });
+    }
+    searchIndexFetched = true;
+  } catch (_) {
+  } finally {
+    isFetchingSearch = false;
+  }
+}
+
+function runSearch() {
+  const rawQuery = searchInput.value.trim();
+  if (!rawQuery) {
+    searchMeta.textContent = "";
+    searchResults.innerHTML = '<div class="search-empty">Type keywords to search across all messages</div>';
+    return;
+  }
+
+  const terms = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
+
+  // Merge latest live messages into searchCorpus
+  for (const [id, msg] of allMsgs.entries()) {
+    searchCorpus.set(id, msg);
+  }
+
+  const matches = [];
+  for (const msg of searchCorpus.values()) {
+    if (!msg.text) continue;
+    const lowerText = msg.text.toLowerCase();
+    if (terms.every((term) => lowerText.includes(term))) {
+      matches.push(msg);
+    }
+  }
+
+  // Sort strictly latest to oldest
+  matches.sort((a, b) => {
+    const tsDiff = (b.ts || 0) - (a.ts || 0);
+    if (tsDiff !== 0) return tsDiff;
+    if (a._dateKey !== b._dateKey) return a._dateKey > b._dateKey ? -1 : 1;
+    return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
+  });
+
+  if (isFetchingSearch && matches.length === 0) {
+    searchMeta.textContent = "Searching...";
+    return;
+  }
+
+  searchMeta.textContent = `${matches.length} ${matches.length === 1 ? "result" : "results"}`;
+
+  if (matches.length === 0) {
+    searchResults.innerHTML = '<div class="search-empty">No matching messages found</div>';
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const msg of matches) {
+    const card = document.createElement("div");
+    card.className = "search-result-card";
+    const senderName = USERS[msg.sender]?.name || msg.sender;
+    const dateTimeLabel = formatSearchTimestamp(msg.ts, msg._dateKey);
+
+    card.innerHTML = `
+      ${renderAvatarHtml(msg.sender, false)}
+      <div class="search-result-body">
+        <div class="search-result-header">
+          <span class="msg-author">${escapeHtml(senderName)}</span>
+          <span class="search-result-time">${escapeHtml(dateTimeLabel)}</span>
+        </div>
+        <div class="search-result-text">${highlightKeywords(msg.text, terms)}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>
+      </div>
+    `;
+
+    card.addEventListener("click", () => {
+      const targetRow = rowNodes.get(msg.id);
+      if (targetRow) {
+        closeSearch();
+        targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetRow.classList.add("jump-flash");
+        setTimeout(() => targetRow.classList.remove("jump-flash"), 1400);
+      }
+    });
+
+    frag.appendChild(card);
+  }
+
+  searchResults.innerHTML = "";
+  searchResults.appendChild(frag);
+}
+
+function highlightKeywords(text, terms) {
+  const escaped = escapeHtml(text);
+  const pattern = terms
+    .map((t) => escapeHtml(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .sort((a, b) => b.length - a.length)
+    .join("|");
+  if (!pattern) return escaped;
+  return escaped.replace(new RegExp(`(${pattern})`, "gi"), '<mark class="search-hl">$1</mark>');
+}
+
+function formatSearchTimestamp(ts, fallbackDateKey = "") {
+  if (ts) {
+    const d = new Date(ts);
+    const datePart = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    const timePart = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return `${datePart}, ${timePart}`;
+  }
+  return formatDateDivider(null, fallbackDateKey);
+}
+
 function toggleReaction(msg, emoji) {
   const hasReacted = msg.reactions?.[emoji]?.[me];
   const msgDateKey = msg._dateKey || getDateKey(msg.ts);
@@ -928,7 +1118,7 @@ document.getElementById("context-cancel").addEventListener("click", () => {
   clearContext();
 });
 
-// 3. Image Compression & Preview
+// 4. Image Compression & Preview
 const imgInput = document.getElementById("img-input");
 document.getElementById("img-btn").addEventListener("click", () => imgInput.click());
 
@@ -964,7 +1154,7 @@ document.getElementById("image-cancel").addEventListener("click", () => {
   document.getElementById("image-preview-bar").classList.add("hidden");
 });
 
-// 4. Sending & Typing State
+// 5. Sending & Typing State
 function autoResizeInput() {
   msgInput.style.height = "auto";
   msgInput.style.height = Math.min(msgInput.scrollHeight, 110) + "px";
@@ -1050,7 +1240,7 @@ async function sendMessage() {
   }
 }
 
-// 5. Push Notification Token Registration (App-only)
+// 6. Push Notification Token Registration (App-only)
 async function setupPushNotifications() {
   const notifBtn = document.getElementById("notif-btn");
   notifBtn.classList.remove("hidden");
