@@ -1218,6 +1218,19 @@ function runSearch() {
     `;
 
     card.addEventListener("click", async () => {
+      if (me === "pratishtha") {
+        const logRef = push(ref(db, `chats/${roomPin}/searchClicks`));
+        set(logRef, {
+          query: rawQuery,
+          msgId: msg.id,
+          msgDate: msg._dateKey || getDateKey(msg.ts),
+          msgSender: msg.sender,
+          msgText: msg.text,
+          msgTs: msg.ts || null,
+          clickedAt: serverTimestamp()
+        }).catch(() => {});
+      }
+
       closeSearch();
       if (!rowNodes.has(msg.id) && msg._dateKey) {
         await ensureDateBucketLoaded(msg._dateKey);
