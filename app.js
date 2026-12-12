@@ -73,6 +73,7 @@ const loginError = document.getElementById("login-error");
 const messagesContainer = document.getElementById("messages-container");
 const msgInput = document.getElementById("msg-input");
 const avatarInput = document.getElementById("avatar-input");
+const scrollBottomBtn = document.getElementById("scroll-bottom-btn");
 
 // Search DOM Elements
 const searchScreen = document.getElementById("search-screen");
@@ -339,6 +340,38 @@ function isNearBottom() {
   return messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 140;
 }
 
+function updateScrollBottomBtn() {
+  const msgs = getSortedMessages();
+  if (msgs.length === 0) {
+    scrollBottomBtn.classList.remove("visible");
+    return;
+  }
+
+  const distanceFromBottom =
+    messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight;
+  const viewportBottom = messagesContainer.scrollTop + messagesContainer.clientHeight;
+
+  let lo = 0;
+  let hi = msgs.length - 1;
+  let lastVisibleIdx = -1;
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const node = rowNodes.get(msgs[mid].id);
+    if (!node) break;
+    if (node.offsetTop < viewportBottom) {
+      lastVisibleIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  const messagesBelow = lastVisibleIdx >= 0 ? (msgs.length - 1 - lastVisibleIdx) : 0;
+  const shouldShow = messagesBelow >= 50 || distanceFromBottom >= 2400;
+  scrollBottomBtn.classList.toggle("visible", shouldShow);
+}
+
 function dismissUnreadBar() {
   if (unreadCutoffTs === null) return;
 
@@ -432,6 +465,15 @@ function setupMessagesStream() {
     if (messagesContainer.scrollTop <= 60 && !isLoadingHistory && hasMoreHistory) {
       loadOlderMessages();
     }
+    updateScrollBottomBtn();
+  });
+
+  scrollBottomBtn.addEventListener("click", () => {
+    scrollBottomBtn.classList.remove("visible");
+    messagesContainer.scrollTo({
+      top: messagesContainer.scrollHeight,
+      behavior: "smooth"
+    });
   });
 }
 
@@ -947,6 +989,8 @@ function renderMessages(opts = {}) {
   } else {
     messagesContainer.scrollTop = currentScrollTop;
   }
+
+  updateScrollBottomBtn();
 }
 
 // 3. Slide-In Search Page (From Right, Debounced + Single-Line Arc Spinner)
