@@ -1153,7 +1153,7 @@ function escapeRegex(str) {
 
 function buildExactKeywordPattern(term) {
   const variants = [term];
-  if (term.length > 1 && term.toLowerCase().endsWith("s")) {
+  if (term.length >= 4 && term.toLowerCase().endsWith("s")) {
     variants.push(term.slice(0, -1));
   }
 
