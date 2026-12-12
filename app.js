@@ -368,7 +368,7 @@ function updateScrollBottomBtn() {
   }
 
   const messagesBelow = lastVisibleIdx >= 0 ? (msgs.length - 1 - lastVisibleIdx) : 0;
-  const shouldShow = messagesBelow >= 50 || distanceFromBottom >= 2400;
+  const shouldShow = messagesBelow >= 100 || distanceFromBottom >= 4800;
   scrollBottomBtn.classList.toggle("visible", shouldShow);
 }
 
