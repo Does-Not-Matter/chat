@@ -1121,7 +1121,7 @@ async function loadFullSearchCorpus() {
   }
 }
 
-function smoothScrollToRow(targetRow, durationMs = 660) {
+function smoothScrollToRow(targetRow, durationMs = 760) {
   const containerRect = messagesContainer.getBoundingClientRect();
   const rowRect = targetRow.getBoundingClientRect();
   const startTop = messagesContainer.scrollTop;
@@ -1133,12 +1133,12 @@ function smoothScrollToRow(targetRow, durationMs = 660) {
   if (Math.abs(delta) < 2) return;
 
   const startTime = performance.now();
-  const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const easeInOutQuart = (t) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
 
   function step(now) {
     const elapsed = now - startTime;
     const progress = Math.min(elapsed / durationMs, 1);
-    messagesContainer.scrollTop = startTop + delta * easeInOutCubic(progress);
+    messagesContainer.scrollTop = startTop + delta * easeInOutQuart(progress);
     if (progress < 1) {
       requestAnimationFrame(step);
     }
@@ -1281,9 +1281,9 @@ function runSearch() {
       }
       const targetRow = rowNodes.get(msg.id);
       if (targetRow) {
-        smoothScrollToRow(targetRow, 660);
+        smoothScrollToRow(targetRow, 760);
         targetRow.classList.add("jump-flash");
-        setTimeout(() => targetRow.classList.remove("jump-flash"), 1645);
+        setTimeout(() => targetRow.classList.remove("jump-flash"), 1890);
       }
     });
 
