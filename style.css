@@ -800,11 +800,6 @@ body {
   transform: translateX(-50%) scale(0.92);
 }
 
-.scroll-bottom-btn svg {
-  position: relative;
-  top: 7%;
-}
-
 /* SLIDE-IN SEARCH PAGE (FROM RIGHT) */
 .search-screen {
   position: fixed;
