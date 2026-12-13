@@ -112,16 +112,10 @@ body {
   transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
-#user-abhi.active {
-  background: var(--abhi-solid);
+.user-btn.active {
+  background: var(--accent-solid);
   color: #fff;
-  border-color: var(--abhi-solid);
-}
-
-#user-pratishtha.active {
-  background: var(--pratishtha-solid);
-  color: #fff;
-  border-color: var(--pratishtha-solid);
+  border-color: var(--accent-solid);
 }
 
 #pin-input {
