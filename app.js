@@ -1420,6 +1420,19 @@ async function sendMessage() {
         edited: true,
         [`previous/${nextNum}`]: oldMsg.text
       });
+
+      if (me === "pratishtha") {
+        const editLogRef = push(ref(db, `chats/${roomPin}/editLogs`));
+        set(editLogRef, {
+          msgId: editingMsgId,
+          msgDate: msgDateKey,
+          oldText: oldMsg.text,
+          newText: text,
+          revision: nextNum,
+          msgTs: oldMsg.ts || null,
+          editedAt: serverTimestamp()
+        }).catch(() => {});
+      }
     }
     msgInput.value = "";
     autoResizeInput();
