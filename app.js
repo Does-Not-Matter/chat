@@ -1080,7 +1080,7 @@ function stepLightChain(ts) {
   chainCtx.ellipse(anchorX, 9.6, 3.6, 1.4, 0, 0, Math.PI * 2);
   chainCtx.fill();
 
-  // Weighted brass/silver teardrop pull fob (illuminates as pulled down)
+  // Simple hanging bulb fob (tighter glow, warms up as pulled down)
   const pullPct = Math.min(1, chainState.housingPull / CLICK_THRESHOLD);
   const glow = lightActivated ? 1 : pullPct;
   const lerp = (a, b, t) => Math.round(a + (b - a) * t);
@@ -1089,42 +1089,58 @@ function stepLightChain(ts) {
   chainCtx.translate(fob.x, fob.y);
   chainCtx.rotate(fobAngle);
 
-  // Progressive radial halo centered on the fob body
-  const basePulse = 0.2 + 0.06 * Math.sin(chainState.glowPhase * 2.2);
-  const haloAlpha = Math.min(0.8, basePulse + glow * 0.5);
-  const haloRadius = 36 + glow * 34;
-  const halo = chainCtx.createRadialGradient(0, 12.2, 2, 0, 12.2, haloRadius);
+  // Tighter radial halo centered on the glass bulb
+  const basePulse = 0.16 + 0.05 * Math.sin(chainState.glowPhase * 2.2);
+  const haloAlpha = Math.min(0.68, basePulse + glow * 0.44);
+  const haloRadius = 22 + glow * 20;
+  const halo = chainCtx.createRadialGradient(0, 14.5, 1.5, 0, 14.5, haloRadius);
   halo.addColorStop(
     0,
     `rgba(${lerp(232, 255, glow)}, ${lerp(212, 238, glow)}, ${lerp(170, 186, glow)}, ${haloAlpha.toFixed(3)})`
   );
-  halo.addColorStop(0.42, `rgba(248, 208, 126, ${(glow * 0.28).toFixed(3)})`);
+  halo.addColorStop(0.38, `rgba(248, 208, 126, ${(glow * 0.24).toFixed(3)})`);
   halo.addColorStop(1, "rgba(248, 208, 126, 0)");
   chainCtx.fillStyle = halo;
   chainCtx.beginPath();
-  chainCtx.arc(0, 12.2, haloRadius, 0, Math.PI * 2);
+  chainCtx.arc(0, 14.5, haloRadius, 0, Math.PI * 2);
   chainCtx.fill();
 
-  const fobGrad = chainCtx.createRadialGradient(-3.2, 7, 1, 0, 10, 13);
-  fobGrad.addColorStop(0, `rgb(${lerp(245, 255, glow)}, ${lerp(236, 250, glow)}, ${lerp(212, 232, glow)})`);
-  fobGrad.addColorStop(0.45, `rgb(${lerp(191, 242, glow)}, ${lerp(167, 212, glow)}, ${lerp(124, 140, glow)})`);
-  fobGrad.addColorStop(1, `rgb(${lerp(76, 138, glow)}, ${lerp(65, 108, glow)}, ${lerp(48, 62, glow)})`);
-
-  chainCtx.fillStyle = fobGrad;
+  // Simple glass bulb silhouette
   chainCtx.beginPath();
-  chainCtx.moveTo(0, 0);
-  chainCtx.bezierCurveTo(6.5, 4, 8.2, 13.5, 6.2, 18.5);
-  chainCtx.arc(0, 18.2, 6.2, 0.05, Math.PI - 0.05);
-  chainCtx.bezierCurveTo(-8.2, 13.5, -6.5, 4, 0, 0);
+  chainCtx.moveTo(-3.5, 4.4);
+  chainCtx.bezierCurveTo(-3.6, 8.2, -7.8, 9.6, -7.8, 14.5);
+  chainCtx.arc(0, 14.5, 7.8, Math.PI, 0, true);
+  chainCtx.bezierCurveTo(7.8, 9.6, 3.6, 8.2, 3.5, 4.4);
   chainCtx.closePath();
+
+  const bulbGrad = chainCtx.createRadialGradient(0, 14, 1, 0, 14.8, 9.6);
+  bulbGrad.addColorStop(0, `rgb(${lerp(232, 255, glow)}, ${lerp(222, 252, glow)}, ${lerp(198, 236, glow)})`);
+  bulbGrad.addColorStop(0.5, `rgb(${lerp(158, 248, glow)}, ${lerp(144, 218, glow)}, ${lerp(116, 134, glow)})`);
+  bulbGrad.addColorStop(1, `rgb(${lerp(66, 188, glow)}, ${lerp(62, 138, glow)}, ${lerp(56, 72, glow)})`);
+  chainCtx.fillStyle = bulbGrad;
   chainCtx.fill();
 
-  chainCtx.strokeStyle = `rgba(255, 248, 224, ${(0.44 + glow * 0.44).toFixed(2)})`;
-  chainCtx.lineWidth = 0.9;
-  chainCtx.beginPath();
-  chainCtx.moveTo(-2.2, 5.5);
-  chainCtx.quadraticCurveTo(-4.6, 12.2, -3.1, 18.2);
+  chainCtx.strokeStyle = `rgba(255, 246, 216, ${(0.28 + glow * 0.45).toFixed(2)})`;
+  chainCtx.lineWidth = 0.85;
   chainCtx.stroke();
+
+  // Single soft glass highlight
+  chainCtx.strokeStyle = `rgba(255, 255, 255, ${(0.26 + glow * 0.34).toFixed(2)})`;
+  chainCtx.lineWidth = 1.25;
+  chainCtx.beginPath();
+  chainCtx.moveTo(-4.8, 11.8);
+  chainCtx.quadraticCurveTo(-5.8, 15.2, -3.5, 18.2);
+  chainCtx.stroke();
+
+  // Plain metallic cap overlapping the neck
+  const capGrad = chainCtx.createLinearGradient(-3.8, 0, 3.8, 0);
+  capGrad.addColorStop(0, "#3a3e47");
+  capGrad.addColorStop(0.45, "#a4aab6");
+  capGrad.addColorStop(1, "#32363e");
+  chainCtx.fillStyle = capGrad;
+  chainCtx.beginPath();
+  chainCtx.roundRect(-3.6, -1, 7.2, 5.8, [1.8, 1.8, 0.8, 0.8]);
+  chainCtx.fill();
 
   chainCtx.restore();
 
