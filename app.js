@@ -820,7 +820,17 @@ const chainState = {
   prevPtrY: 0,
   lastPtrTime: 0,
   smoothFobAngle: 0,
-  glowPhase: 0
+  glowPhase: 0,
+  zipPhase: "none", // "none" | "anticipate" | "zipping" | "canopy"
+  zipTime: 0,
+  zipOffsetY: 0,
+  zipStretch: 1,
+  zipCanopyY: 0,
+  zipCanopyScaleX: 1,
+  zipCanopyScaleY: 1,
+  zipStartNodes: null,
+  zipStartAnchorX: 0,
+  zipStartAngle: 0
 };
 
 function initChainGeometry() {
@@ -899,13 +909,10 @@ function hideAndDisposeChain() {
   chainHiding = true;
   chainState.dragging = false;
   chainState.grabIdx = -1;
-  chainCanvas.classList.add("chain-gone");
-
-  setTimeout(() => {
-    stopLightChain();
-    chainCanvas.style.display = "none";
-    if (lightDarkness) lightDarkness.style.display = "none";
-  }, 460);
+  chainState.zipPhase = "none";
+  stopLightChain();
+  chainCanvas.style.display = "none";
+  if (lightDarkness) lightDarkness.style.display = "none";
 }
 
 function turnLightOn() {
@@ -913,11 +920,6 @@ function turnLightOn() {
   lightActivated = true;
   vibe([22, 14, 10]);
   loginScreen.classList.add("light-on");
-
-  if (chainFadeTimer) clearTimeout(chainFadeTimer);
-  chainFadeTimer = setTimeout(() => {
-    hideAndDisposeChain();
-  }, 220);
 }
 
 function stepLightChain(ts) {
@@ -931,207 +933,437 @@ function stepLightChain(ts) {
   chainState.glowPhase += dt;
 
   const { nodes, anchorX, segLen } = chainState;
-  const isDragging = chainState.dragging && chainState.grabIdx >= 0;
-  const grabIdx = chainState.grabIdx;
+  const isZipping = chainState.zipPhase !== "none";
 
-  let pinnedX = 0;
-  let pinnedY = 0;
-  let maxReach = 0;
-  let tautFactor = 0;
+  if (!isZipping) {
+    const isDragging = chainState.dragging && chainState.grabIdx >= 0;
+    const grabIdx = chainState.grabIdx;
 
-  if (isDragging) {
-    const restDist = grabIdx * segLen;
-    const rawTargetX = chainState.ptrX - chainState.grabOffX;
-    const rawTargetY = chainState.ptrY - chainState.grabOffY;
-    const rawDX = rawTargetX - anchorX;
-    const rawDY = Math.max(6, rawTargetY - BASE_SOCKET_Y);
+    let pinnedX = 0;
+    let pinnedY = 0;
+    let maxReach = 0;
+    let tautFactor = 0;
 
-    // Responsive 1:0.92 vertical pull feeding evenly from the ceiling fixture
-    const radialExcess = Math.hypot(rawDX, rawDY) - restDist;
-    const targetPull = radialExcess > 0 ? Math.min(MAX_PULL, radialExcess * 0.92) : 0;
-    chainState.housingPull += (targetPull - chainState.housingPull) * Math.min(1, dt * 22);
-    chainState.housingVel = 0;
-
-    if (!chainState.pullArmed && chainState.housingPull >= CLICK_THRESHOLD) {
-      chainState.pullArmed = true;
-      vibe(18);
-    } else if (chainState.pullArmed && chainState.housingPull < CLICK_THRESHOLD - 2) {
-      chainState.pullArmed = false;
-      vibe(8);
-    }
-
-    // Softly steady small lateral thumb drift while pulling straight down;
-    // wide sideways drags still roam freely with zero snapping
-    const absDX = Math.abs(rawDX);
-    const pullFactor = Math.min(1, chainState.housingPull / 16);
-    let effectiveDX = rawDX;
-    if (absDX < 36 && pullFactor > 0) {
-      const t = absDX / 36;
-      const smooth = t * t * (3 - 2 * t);
-      const keep = (1 - pullFactor * 0.72) + (pullFactor * 0.72) * smooth;
-      effectiveDX = rawDX * keep;
-    }
-
-    maxReach = restDist + chainState.housingPull;
-    const d = Math.hypot(effectiveDX, rawDY);
-    if (d > maxReach && d > 0) {
-      pinnedX = anchorX + (effectiveDX / d) * maxReach;
-      pinnedY = BASE_SOCKET_Y + (rawDY / d) * maxReach;
-    } else {
-      pinnedX = anchorX + effectiveDX;
-      pinnedY = BASE_SOCKET_Y + rawDY;
-    }
-
-    tautFactor = Math.max(
-      d >= maxReach - 6 ? 1 : 0,
-      Math.min(1, chainState.housingPull / 12)
-    );
-  } else {
-    const springAcc = -195 * chainState.housingPull - 25 * chainState.housingVel;
-    chainState.housingVel += springAcc * dt;
-    chainState.housingPull += chainState.housingVel * dt;
-    if (chainState.housingPull < 0) {
-      chainState.housingPull = 0;
-      chainState.housingVel *= -0.15;
-    }
-
-    // Illuminate once retracted roughly halfway back in
-    if (
-      chainState.pullArmed &&
-      !lightActivated &&
-      chainState.housingPull <= Math.max(6, chainState.releasePull * 0.48)
-    ) {
-      turnLightOn();
-    }
-  }
-
-  // Verlet integration with gravity & clamped velocity
-  const gravityStep = 1850 * dt * dt;
-  const damp = isDragging ? 0.96 : 0.986;
-  for (let i = 1; i < CHAIN_NODES; i++) {
-    if (isDragging && i === grabIdx) continue;
-    const n = nodes[i];
-    const vx = Math.max(-18, Math.min(18, (n.x - n.px) * damp));
-    const vy = Math.max(-18, Math.min(18, (n.y - n.py) * damp));
-    n.px = n.x;
-    n.py = n.y;
-    n.x += vx;
-    n.y += vy + gravityStep;
-  }
-
-  // Distribute extra cord length evenly across upper segments so tension stays razor-straight
-  const upperSegLen = isDragging
-    ? segLen + chainState.housingPull / Math.max(1, grabIdx)
-    : segLen + chainState.housingPull / (CHAIN_NODES - 1);
-
-  for (let iter = 0; iter < 24; iter++) {
-    nodes[0].x = anchorX;
-    nodes[0].y = BASE_SOCKET_Y;
     if (isDragging) {
-      nodes[grabIdx].x = pinnedX;
-      nodes[grabIdx].y = pinnedY;
-    }
+      const restDist = grabIdx * segLen;
+      const rawTargetX = chainState.ptrX - chainState.grabOffX;
+      const rawTargetY = chainState.ptrY - chainState.grabOffY;
+      const rawDX = rawTargetX - anchorX;
+      const rawDY = Math.max(6, rawTargetY - BASE_SOCKET_Y);
 
-    for (let i = 0; i < CHAIN_NODES - 1; i++) {
-      const a = nodes[i];
-      const b = nodes[i + 1];
-      const targetLen = !isDragging || i < grabIdx ? upperSegLen : segLen;
-      const cdx = b.x - a.x;
-      const cdy = b.y - a.y;
-      const dist = Math.hypot(cdx, cdy) || 0.0001;
-      const diff = (dist - targetLen) / dist;
+      const radialExcess = Math.hypot(rawDX, rawDY) - restDist;
+      const targetPull = radialExcess > 0 ? Math.min(MAX_PULL, radialExcess * 0.92) : 0;
+      chainState.housingPull += (targetPull - chainState.housingPull) * Math.min(1, dt * 22);
+      chainState.housingVel = 0;
 
-      const aPinned = i === 0 || (isDragging && i === grabIdx);
-      const bPinned = isDragging && i + 1 === grabIdx;
+      if (!chainState.pullArmed && chainState.housingPull >= CLICK_THRESHOLD) {
+        chainState.pullArmed = true;
+        vibe(18);
+      } else if (chainState.pullArmed && chainState.housingPull < CLICK_THRESHOLD - 2) {
+        chainState.pullArmed = false;
+        vibe(8);
+      }
 
-      if (aPinned && !bPinned) {
-        b.x -= cdx * diff;
-        b.y -= cdy * diff;
-      } else if (!aPinned && bPinned) {
-        a.x += cdx * diff;
-        a.y += cdy * diff;
-      } else if (!aPinned && !bPinned) {
-        a.x += cdx * diff * 0.5;
-        a.y += cdy * diff * 0.5;
-        b.x -= cdx * diff * 0.5;
-        b.y -= cdy * diff * 0.5;
+      const absDX = Math.abs(rawDX);
+      const pullFactor = Math.min(1, chainState.housingPull / 16);
+      let effectiveDX = rawDX;
+      if (absDX < 36 && pullFactor > 0) {
+        const t = absDX / 36;
+        const smooth = t * t * (3 - 2 * t);
+        const keep = (1 - pullFactor * 0.72) + (pullFactor * 0.72) * smooth;
+        effectiveDX = rawDX * keep;
+      }
+
+      maxReach = restDist + chainState.housingPull;
+      const d = Math.hypot(effectiveDX, rawDY);
+      if (d > maxReach && d > 0) {
+        pinnedX = anchorX + (effectiveDX / d) * maxReach;
+        pinnedY = BASE_SOCKET_Y + (rawDY / d) * maxReach;
+      } else {
+        pinnedX = anchorX + effectiveDX;
+        pinnedY = BASE_SOCKET_Y + rawDY;
+      }
+
+      tautFactor = Math.max(
+        d >= maxReach - 6 ? 1 : 0,
+        Math.min(1, chainState.housingPull / 12)
+      );
+    } else {
+      const springAcc = -195 * chainState.housingPull - 25 * chainState.housingVel;
+      chainState.housingVel += springAcc * dt;
+      chainState.housingPull += chainState.housingVel * dt;
+      if (chainState.housingPull < 0) {
+        chainState.housingPull = 0;
+        chainState.housingVel *= -0.15;
       }
     }
-  }
 
-  // Pull intermediate upper nodes onto the taut line so vertical pulls never bow at an angle
-  if (isDragging && tautFactor > 0.01) {
-    const straighten = tautFactor * 0.42;
-    for (let i = 1; i < grabIdx; i++) {
-      const t = i / grabIdx;
-      const lineX = anchorX + (pinnedX - anchorX) * t;
-      const lineY = BASE_SOCKET_Y + (pinnedY - BASE_SOCKET_Y) * t;
+    const gravityStep = 1850 * dt * dt;
+    const damp = isDragging ? 0.96 : 0.986;
+    for (let i = 1; i < CHAIN_NODES; i++) {
+      if (isDragging && i === grabIdx) continue;
       const n = nodes[i];
-      n.x += (lineX - n.x) * straighten;
-      n.y += (lineY - n.y) * straighten;
-      n.px = n.x + (n.px - n.x) * (1 - tautFactor * 0.55);
-      n.py = n.y + (n.py - n.y) * (1 - tautFactor * 0.55);
+      const vx = Math.max(-18, Math.min(18, (n.x - n.px) * damp));
+      const vy = Math.max(-18, Math.min(18, (n.y - n.py) * damp));
+      n.px = n.x;
+      n.py = n.y;
+      n.x += vx;
+      n.y += vy + gravityStep;
+    }
+
+    const upperSegLen = isDragging
+      ? segLen + chainState.housingPull / Math.max(1, grabIdx)
+      : segLen + chainState.housingPull / (CHAIN_NODES - 1);
+
+    for (let iter = 0; iter < 24; iter++) {
+      nodes[0].x = anchorX;
+      nodes[0].y = BASE_SOCKET_Y;
+      if (isDragging) {
+        nodes[grabIdx].x = pinnedX;
+        nodes[grabIdx].y = pinnedY;
+      }
+
+      for (let i = 0; i < CHAIN_NODES - 1; i++) {
+        const a = nodes[i];
+        const b = nodes[i + 1];
+        const targetLen = !isDragging || i < grabIdx ? upperSegLen : segLen;
+        const cdx = b.x - a.x;
+        const cdy = b.y - a.y;
+        const dist = Math.hypot(cdx, cdy) || 0.0001;
+        const diff = (dist - targetLen) / dist;
+
+        const aPinned = i === 0 || (isDragging && i === grabIdx);
+        const bPinned = isDragging && i + 1 === grabIdx;
+
+        if (aPinned && !bPinned) {
+          b.x -= cdx * diff;
+          b.y -= cdy * diff;
+        } else if (!aPinned && bPinned) {
+          a.x += cdx * diff;
+          a.y += cdy * diff;
+        } else if (!aPinned && !bPinned) {
+          a.x += cdx * diff * 0.5;
+          a.y += cdy * diff * 0.5;
+          b.x -= cdx * diff * 0.5;
+          b.y -= cdy * diff * 0.5;
+        }
+      }
+    }
+
+    if (isDragging && tautFactor > 0.01) {
+      const straighten = tautFactor * 0.42;
+      for (let i = 1; i < grabIdx; i++) {
+        const t = i / grabIdx;
+        const lineX = anchorX + (pinnedX - anchorX) * t;
+        const lineY = BASE_SOCKET_Y + (pinnedY - BASE_SOCKET_Y) * t;
+        const n = nodes[i];
+        n.x += (lineX - n.x) * straighten;
+        n.y += (lineY - n.y) * straighten;
+        n.px = n.x + (n.px - n.x) * (1 - tautFactor * 0.55);
+        n.py = n.y + (n.py - n.y) * (1 - tautFactor * 0.55);
+      }
+    }
+
+    const fobRef = nodes[CHAIN_NODES - 1];
+    const prevRef = nodes[CHAIN_NODES - 2];
+    const rawFobAngle = Math.atan2(fobRef.y - prevRef.y, fobRef.x - prevRef.x) - Math.PI / 2;
+    const angleDiff = Math.atan2(
+      Math.sin(rawFobAngle - chainState.smoothFobAngle),
+      Math.cos(rawFobAngle - chainState.smoothFobAngle)
+    );
+    chainState.smoothFobAngle += angleDiff * Math.min(1, dt * 20);
+  } else {
+    // 3-beat cartoon snap-up: anticipate -> zip straight into canopy -> bonk & pop off-screen
+    chainState.zipTime += dt;
+
+    if (chainState.zipPhase === "anticipate") {
+      const p = Math.min(1, chainState.zipTime / 0.08);
+      const ease = Math.sin(p * Math.PI * 0.5);
+      chainState.zipOffsetY = 8 * ease;
+      chainState.zipStretch = 1 - 0.09 * ease;
+      chainState.zipCanopyY = 1.6 * ease;
+      chainState.zipCanopyScaleX = 1;
+      chainState.zipCanopyScaleY = 1;
+
+      for (let i = 0; i < CHAIN_NODES; i++) {
+        const sn = chainState.zipStartNodes[i];
+        const dx = sn.x - chainState.zipStartAnchorX;
+        nodes[i].x = anchorX + dx * (1 - 0.35 * ease);
+        nodes[i].y = sn.y + chainState.zipOffsetY;
+      }
+      chainState.smoothFobAngle = chainState.zipStartAngle * (1 - 0.4 * ease);
+
+      if (p >= 1) {
+        chainState.zipPhase = "zipping";
+        chainState.zipTime = 0;
+        vibe(10);
+      }
+    } else if (chainState.zipPhase === "zipping") {
+      const t = Math.min(1, chainState.zipTime / 0.25);
+      const startFob = chainState.zipStartNodes[CHAIN_NODES - 1];
+      const distToHide = (startFob.y + 34) - BASE_SOCKET_Y + 8;
+
+      chainState.zipOffsetY = 8 - distToHide * Math.pow(t, 2.25);
+      chainState.zipStretch = 1 + 0.36 * Math.sin(t * Math.PI);
+      chainState.zipCanopyY = 1.6 * (1 - Math.min(1, t * 4));
+      chainState.zipCanopyScaleX = 1;
+      chainState.zipCanopyScaleY = 1;
+
+      const wiggle = Math.sin(t * 26) * (1 - t) * 4.5;
+      const straighten = Math.min(1, t * 2.1);
+      for (let i = 0; i < CHAIN_NODES; i++) {
+        const sn = chainState.zipStartNodes[i];
+        const ratio = i / (CHAIN_NODES - 1);
+        const dx = sn.x - chainState.zipStartAnchorX;
+        nodes[i].x = anchorX + dx * (1 - straighten) + wiggle * ratio;
+        nodes[i].y = sn.y + chainState.zipOffsetY;
+      }
+      chainState.smoothFobAngle = chainState.zipStartAngle * (1 - Math.min(1, t * 2.5));
+
+      // Illuminate roughly halfway up the zip
+      if (t >= 0.48 && !lightActivated) {
+        turnLightOn();
+      }
+
+      if (t >= 1) {
+        chainState.zipPhase = "canopy";
+        chainState.zipTime = 0;
+        chainState.zipCanopyY = 0;
+        vibe(14);
+      }
+    } else if (chainState.zipPhase === "canopy") {
+      if (chainState.zipTime <= 0.13) {
+        const p = chainState.zipTime / 0.13;
+        const bounce = Math.sin(p * Math.PI);
+        chainState.zipCanopyScaleX = 1 + 0.36 * bounce;
+        chainState.zipCanopyScaleY = 1 - 0.44 * bounce;
+        chainState.zipCanopyY = -2.2 * bounce;
+      } else {
+        const p = Math.min(1, (chainState.zipTime - 0.13) / 0.14);
+        chainState.zipCanopyScaleX = 1 - 0.22 * p;
+        chainState.zipCanopyScaleY = 1 + 0.3 * p;
+        chainState.zipCanopyY = -26 * Math.pow(p, 2.5);
+      }
+
+      if (chainState.zipTime >= 0.27) {
+        hideAndDisposeChain();
+        return;
+      }
     }
   }
 
   chainCtx.clearRect(0, 0, chainW, chainH);
 
   const fob = nodes[CHAIN_NODES - 1];
-  const prev = nodes[CHAIN_NODES - 2];
-  const rawFobAngle = Math.atan2(fob.y - prev.y, fob.x - prev.x) - Math.PI / 2;
-  const angleDiff = Math.atan2(
-    Math.sin(rawFobAngle - chainState.smoothFobAngle),
-    Math.cos(rawFobAngle - chainState.smoothFobAngle)
-  );
-  chainState.smoothFobAngle += angleDiff * Math.min(1, dt * 20);
-
   const pullPct = Math.min(1, chainState.housingPull / CLICK_THRESHOLD);
   const glow = lightActivated ? 1 : pullPct;
   const lerp = (a, b, t) => Math.round(a + (b - a) * t);
 
-  // 1. Pearl-ivory braided pull cord (weave texture scrolls downward as cord extends)
-  chainCtx.lineCap = "round";
-  chainCtx.lineJoin = "round";
+  // Clip cord, bulb, halo, and speed lines right at the canopy eyelet so they zip inside it
+  if (chainState.zipPhase !== "canopy") {
+    chainCtx.save();
+    chainCtx.beginPath();
+    chainCtx.rect(0, 6 + chainState.zipCanopyY, chainW, chainH);
+    chainCtx.clip();
 
-  // Subtle shadow backing for contrast against dark backdrop
-  chainCtx.strokeStyle = "rgba(6, 8, 12, 0.72)";
-  chainCtx.lineWidth = 3.4;
-  traceStringPath(chainCtx, anchorX, nodes);
-  chainCtx.stroke();
+    // Cartoon vertical speed lines trailing behind the zipping bulb
+    if (chainState.zipPhase === "zipping") {
+      const zt = Math.min(1, chainState.zipTime / 0.25);
+      if (zt > 0.08) {
+        const lineLen = 14 + 42 * zt;
+        const lineAlpha = (0.28 + 0.34 * zt) * (1 - Math.max(0, (zt - 0.85) / 0.15));
+        chainCtx.strokeStyle = `rgba(255, 246, 224, ${lineAlpha.toFixed(3)})`;
+        chainCtx.lineWidth = 1.4;
+        chainCtx.lineCap = "round";
+        const lines = [
+          { ox: -13, oy: 12, len: lineLen * 0.85 },
+          { ox: 13, oy: 16, len: lineLen * 0.72 },
+          { ox: -6, oy: 30, len: lineLen },
+          { ox: 7, oy: 34, len: lineLen * 0.62 }
+        ];
+        for (const l of lines) {
+          chainCtx.beginPath();
+          chainCtx.moveTo(fob.x + l.ox, fob.y + l.oy);
+          chainCtx.lineTo(fob.x + l.ox, fob.y + l.oy + l.len);
+          chainCtx.stroke();
+        }
+      }
+    }
 
-  // Crisp luminous pearl-ivory cord base
-  chainCtx.strokeStyle = "#f4f2ec";
-  chainCtx.lineWidth = 2.05;
-  traceStringPath(chainCtx, anchorX, nodes);
-  chainCtx.stroke();
+    // 1. Pearl-ivory braided pull cord
+    chainCtx.lineCap = "round";
+    chainCtx.lineJoin = "round";
 
-  // Warm ambient bulb bounce-light rising up the bottom ~55px of the white cord
-  const cordGlowGrad = chainCtx.createLinearGradient(fob.x, fob.y - 54, fob.x, fob.y);
-  cordGlowGrad.addColorStop(0, "rgba(255, 224, 152, 0)");
-  cordGlowGrad.addColorStop(1, `rgba(255, 228, 162, ${(0.22 + glow * 0.6).toFixed(2)})`);
-  chainCtx.strokeStyle = cordGlowGrad;
-  chainCtx.lineWidth = 2.35;
-  traceStringPath(chainCtx, anchorX, nodes);
-  chainCtx.stroke();
+    chainCtx.strokeStyle = "rgba(6, 8, 12, 0.72)";
+    chainCtx.lineWidth = 3.4;
+    traceStringPath(chainCtx, anchorX, nodes);
+    chainCtx.stroke();
 
-  // Delicate diagonal braid weave shifting outward from the ceiling as pulled
+    chainCtx.strokeStyle = "#f4f2ec";
+    chainCtx.lineWidth = 2.05;
+    traceStringPath(chainCtx, anchorX, nodes);
+    chainCtx.stroke();
+
+    const cordGlowGrad = chainCtx.createLinearGradient(fob.x, fob.y - 54, fob.x, fob.y);
+    cordGlowGrad.addColorStop(0, "rgba(255, 224, 152, 0)");
+    cordGlowGrad.addColorStop(1, `rgba(255, 228, 162, ${(0.22 + glow * 0.6).toFixed(2)})`);
+    chainCtx.strokeStyle = cordGlowGrad;
+    chainCtx.lineWidth = 2.35;
+    traceStringPath(chainCtx, anchorX, nodes);
+    chainCtx.stroke();
+
+    const weaveOffset = isZipping ? -chainState.zipOffsetY : -chainState.housingPull;
+    chainCtx.save();
+    chainCtx.setLineDash([2.0, 3.2]);
+    chainCtx.lineDashOffset = weaveOffset;
+    chainCtx.strokeStyle = "rgba(116, 114, 108, 0.34)";
+    chainCtx.lineWidth = 1.65;
+    traceStringPath(chainCtx, anchorX, nodes);
+    chainCtx.stroke();
+
+    chainCtx.lineDashOffset = weaveOffset + 2.6;
+    chainCtx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+    chainCtx.lineWidth = 0.75;
+    traceStringPath(chainCtx, anchorX, nodes);
+    chainCtx.stroke();
+    chainCtx.restore();
+
+    // 2. Minimalist glass pendant bulb with volume-preserving squash & stretch
+    chainCtx.save();
+    chainCtx.translate(fob.x, fob.y);
+    chainCtx.rotate(chainState.smoothFobAngle);
+    if (chainState.zipStretch !== 1) {
+      const sy = chainState.zipStretch;
+      chainCtx.scale(1 / Math.sqrt(sy), sy);
+    }
+
+    const basePulse = 0.16 + 0.05 * Math.sin(chainState.glowPhase * 2.1);
+    const haloAlpha = Math.min(0.72, basePulse + glow * 0.48);
+    const haloRadius = 24 + glow * 22;
+    const haloGrad = chainCtx.createRadialGradient(0, 17.5, 2, 0, 17.5, haloRadius);
+    haloGrad.addColorStop(
+      0,
+      `rgba(${lerp(250, 255, glow)}, ${lerp(218, 236, glow)}, ${lerp(168, 176, glow)}, ${haloAlpha.toFixed(3)})`
+    );
+    haloGrad.addColorStop(0.42, `rgba(250, 196, 102, ${(0.05 + glow * 0.26).toFixed(3)})`);
+    haloGrad.addColorStop(1, "rgba(250, 196, 102, 0)");
+    chainCtx.fillStyle = haloGrad;
+    chainCtx.beginPath();
+    chainCtx.arc(0, 17.5, haloRadius, 0, Math.PI * 2);
+    chainCtx.fill();
+
+    chainCtx.beginPath();
+    chainCtx.moveTo(-4.0, 6.2);
+    chainCtx.bezierCurveTo(-4.1, 10.6, -9.4, 12.2, -9.4, 17.5);
+    chainCtx.arc(0, 17.5, 9.4, Math.PI, 0, true);
+    chainCtx.bezierCurveTo(9.4, 12.2, 4.1, 10.6, 4.0, 6.2);
+    chainCtx.closePath();
+
+    const glassGrad = chainCtx.createRadialGradient(0, 16.8, 0.8, 0, 17.6, 11.4);
+    glassGrad.addColorStop(
+      0,
+      `rgba(${lerp(255, 255, glow)}, ${lerp(240, 252, glow)}, ${lerp(208, 232, glow)}, ${(0.62 + glow * 0.36).toFixed(2)})`
+    );
+    glassGrad.addColorStop(
+      0.45,
+      `rgba(${lerp(220, 255, glow)}, ${lerp(196, 212, glow)}, ${lerp(154, 118, glow)}, ${(0.34 + glow * 0.56).toFixed(2)})`
+    );
+    glassGrad.addColorStop(
+      1,
+      `rgba(${lerp(136, 224, glow)}, ${lerp(150, 154, glow)}, ${lerp(168, 72, glow)}, ${(0.24 + glow * 0.44).toFixed(2)})`
+    );
+    chainCtx.fillStyle = glassGrad;
+    chainCtx.fill();
+
+    chainCtx.strokeStyle = `rgba(${lerp(226, 255, glow)}, ${lerp(232, 246, glow)}, ${lerp(240, 212, glow)}, ${(0.48 + glow * 0.4).toFixed(2)})`;
+    chainCtx.lineWidth = 0.9;
+    chainCtx.stroke();
+
+    const coreGlowGrad = chainCtx.createRadialGradient(0, 16.8, 0.5, 0, 16.8, 7.2);
+    coreGlowGrad.addColorStop(0, `rgba(255, 252, 236, ${(0.38 + glow * 0.62).toFixed(2)})`);
+    coreGlowGrad.addColorStop(1, "rgba(255, 214, 122, 0)");
+    chainCtx.fillStyle = coreGlowGrad;
+    chainCtx.beginPath();
+    chainCtx.arc(0, 16.8, 7.2, 0, Math.PI * 2);
+    chainCtx.fill();
+
+    chainCtx.strokeStyle = `rgba(${lerp(246, 255, glow)}, ${lerp(212, 255, glow)}, ${lerp(144, 248, glow)}, ${(0.62 + glow * 0.38).toFixed(2)})`;
+    chainCtx.lineWidth = 1.05;
+    chainCtx.beginPath();
+    chainCtx.moveTo(-2.1, 8.6);
+    chainCtx.lineTo(-2.4, 17.0);
+    chainCtx.arc(0, 17.0, 2.4, Math.PI, 0, true);
+    chainCtx.lineTo(2.1, 8.6);
+    chainCtx.stroke();
+
+    chainCtx.strokeStyle = `rgba(255, 255, 255, ${(0.42 + glow * 0.28).toFixed(2)})`;
+    chainCtx.lineWidth = 1.3;
+    chainCtx.beginPath();
+    chainCtx.moveTo(-5.8, 13.8);
+    chainCtx.quadraticCurveTo(-7.1, 17.8, -4.4, 22.0);
+    chainCtx.stroke();
+
+    chainCtx.strokeStyle = `rgba(255, 248, 228, ${(0.28 + glow * 0.25).toFixed(2)})`;
+    chainCtx.lineWidth = 0.85;
+    chainCtx.beginPath();
+    chainCtx.moveTo(5.2, 21.8);
+    chainCtx.quadraticCurveTo(6.7, 19.6, 6.4, 17.2);
+    chainCtx.stroke();
+
+    const socketGrad = chainCtx.createLinearGradient(-4.5, 0, 4.5, 0);
+    socketGrad.addColorStop(0, "#4a4032");
+    socketGrad.addColorStop(0.35, "#e6d2aa");
+    socketGrad.addColorStop(0.6, "#b79c6c");
+    socketGrad.addColorStop(1, "#3f3628");
+    chainCtx.fillStyle = socketGrad;
+    chainCtx.beginPath();
+    chainCtx.roundRect(-4.1, 0.2, 8.2, 6.8, [2, 2, 1, 1]);
+    chainCtx.fill();
+
+    chainCtx.strokeStyle = "rgba(46, 38, 26, 0.45)";
+    chainCtx.lineWidth = 0.7;
+    chainCtx.beginPath();
+    chainCtx.moveTo(-4.0, 4.2);
+    chainCtx.lineTo(4.0, 4.2);
+    chainCtx.stroke();
+
+    const crimpGrad = chainCtx.createRadialGradient(-0.6, -0.6, 0.3, 0, 0, 2.5);
+    crimpGrad.addColorStop(0, "#f2e4c4");
+    crimpGrad.addColorStop(1, "#6b5a40");
+    chainCtx.fillStyle = crimpGrad;
+    chainCtx.beginPath();
+    chainCtx.arc(0, 0, 2.2, 0, Math.PI * 2);
+    chainCtx.fill();
+
+    chainCtx.restore();
+    chainCtx.restore(); // end canopy clip
+  }
+
+  // Comic radial pop ticks as the bulb slams inside the canopy
+  if (chainState.zipPhase === "canopy" && chainState.zipTime <= 0.13) {
+    const pp = Math.min(1, chainState.zipTime / 0.13);
+    const rIn = 8 + 10 * pp;
+    const rOut = 15 + 14 * pp;
+    const popAlpha = (1 - pp) * 0.88;
+    chainCtx.save();
+    chainCtx.strokeStyle = `rgba(255, 240, 198, ${popAlpha.toFixed(3)})`;
+    chainCtx.lineWidth = 1.8 * (1 - pp * 0.45);
+    chainCtx.lineCap = "round";
+    for (const ang of [0.32, 0.96, Math.PI - 0.96, Math.PI - 0.32]) {
+      chainCtx.beginPath();
+      chainCtx.moveTo(anchorX + Math.cos(ang) * rIn, 9 + Math.sin(ang) * rIn * 0.72);
+      chainCtx.lineTo(anchorX + Math.cos(ang) * rOut, 9 + Math.sin(ang) * rOut * 0.72);
+      chainCtx.stroke();
+    }
+    chainCtx.restore();
+  }
+
+  // 3. Brushed satin-brass ceiling canopy (squashes on impact, then zips off the top edge)
   chainCtx.save();
-  chainCtx.setLineDash([2.0, 3.2]);
-  chainCtx.lineDashOffset = -chainState.housingPull;
-  chainCtx.strokeStyle = "rgba(116, 114, 108, 0.34)";
-  chainCtx.lineWidth = 1.65;
-  traceStringPath(chainCtx, anchorX, nodes);
-  chainCtx.stroke();
+  chainCtx.translate(anchorX, chainState.zipCanopyY);
+  chainCtx.scale(chainState.zipCanopyScaleX, chainState.zipCanopyScaleY);
 
-  chainCtx.lineDashOffset = -chainState.housingPull + 2.6;
-  chainCtx.strokeStyle = "rgba(255, 255, 255, 0.65)";
-  chainCtx.lineWidth = 0.75;
-  traceStringPath(chainCtx, anchorX, nodes);
-  chainCtx.stroke();
-  chainCtx.restore();
-
-  // 2. Sleek brushed satin-brass ceiling canopy & eyelet ring
-  const canopyGrad = chainCtx.createLinearGradient(anchorX - 20, 0, anchorX + 20, 0);
+  const canopyGrad = chainCtx.createLinearGradient(-20, 0, 20, 0);
   canopyGrad.addColorStop(0, "#38342e");
   canopyGrad.addColorStop(0.28, "#8c8170");
   canopyGrad.addColorStop(0.5, "#cfc1a6");
@@ -1139,138 +1371,23 @@ function stepLightChain(ts) {
   canopyGrad.addColorStop(1, "#2d2a25");
   chainCtx.fillStyle = canopyGrad;
   chainCtx.beginPath();
-  chainCtx.roundRect(anchorX - 20, -2, 40, 10.5, [0, 0, 10, 10]);
+  chainCtx.roundRect(-20, -2, 40, 10.5, [0, 0, 10, 10]);
   chainCtx.fill();
 
-  // Subtle brass bevel lip highlight
   chainCtx.strokeStyle = "rgba(255, 244, 218, 0.28)";
   chainCtx.lineWidth = 0.8;
   chainCtx.beginPath();
-  chainCtx.moveTo(anchorX - 13, 8.2);
-  chainCtx.lineTo(anchorX + 13, 8.2);
+  chainCtx.moveTo(-13, 8.2);
+  chainCtx.lineTo(13, 8.2);
   chainCtx.stroke();
 
-  // Tiny center cord eyelet grommet
   chainCtx.fillStyle = "#14161b";
   chainCtx.beginPath();
-  chainCtx.ellipse(anchorX, 9.6, 3.6, 1.45, 0, 0, Math.PI * 2);
+  chainCtx.ellipse(0, 9.6, 3.6, 1.45, 0, 0, Math.PI * 2);
   chainCtx.fill();
   chainCtx.strokeStyle = "rgba(232, 216, 184, 0.45)";
   chainCtx.lineWidth = 0.75;
   chainCtx.stroke();
-
-  // 3. Minimalist aesthetic glass pendant bulb (compact warm amber glow)
-  chainCtx.save();
-  chainCtx.translate(fob.x, fob.y);
-  chainCtx.rotate(chainState.smoothFobAngle);
-
-  // Compact two-tier halo centered on glass globe
-  const basePulse = 0.16 + 0.05 * Math.sin(chainState.glowPhase * 2.1);
-  const haloAlpha = Math.min(0.72, basePulse + glow * 0.48);
-  const haloRadius = 24 + glow * 22;
-  const haloGrad = chainCtx.createRadialGradient(0, 17.5, 2, 0, 17.5, haloRadius);
-  haloGrad.addColorStop(
-    0,
-    `rgba(${lerp(250, 255, glow)}, ${lerp(218, 236, glow)}, ${lerp(168, 176, glow)}, ${haloAlpha.toFixed(3)})`
-  );
-  haloGrad.addColorStop(0.42, `rgba(250, 196, 102, ${(0.05 + glow * 0.26).toFixed(3)})`);
-  haloGrad.addColorStop(1, "rgba(250, 196, 102, 0)");
-  chainCtx.fillStyle = haloGrad;
-  chainCtx.beginPath();
-  chainCtx.arc(0, 17.5, haloRadius, 0, Math.PI * 2);
-  chainCtx.fill();
-
-  // Glass pendant globe silhouette
-  chainCtx.beginPath();
-  chainCtx.moveTo(-4.0, 6.2);
-  chainCtx.bezierCurveTo(-4.1, 10.6, -9.4, 12.2, -9.4, 17.5);
-  chainCtx.arc(0, 17.5, 9.4, Math.PI, 0, true);
-  chainCtx.bezierCurveTo(9.4, 12.2, 4.1, 10.6, 4.0, 6.2);
-  chainCtx.closePath();
-
-  // Crisp frosted/smoked crystal glass (warm amber heart, clean silver-ivory edge when idle)
-  const glassGrad = chainCtx.createRadialGradient(0, 16.8, 0.8, 0, 17.6, 11.4);
-  glassGrad.addColorStop(
-    0,
-    `rgba(${lerp(255, 255, glow)}, ${lerp(240, 252, glow)}, ${lerp(208, 232, glow)}, ${(0.62 + glow * 0.36).toFixed(2)})`
-  );
-  glassGrad.addColorStop(
-    0.45,
-    `rgba(${lerp(220, 255, glow)}, ${lerp(196, 212, glow)}, ${lerp(154, 118, glow)}, ${(0.34 + glow * 0.56).toFixed(2)})`
-  );
-  glassGrad.addColorStop(
-    1,
-    `rgba(${lerp(136, 224, glow)}, ${lerp(150, 154, glow)}, ${lerp(168, 72, glow)}, ${(0.24 + glow * 0.44).toFixed(2)})`
-  );
-  chainCtx.fillStyle = glassGrad;
-  chainCtx.fill();
-
-  // Crisp bright glass rim stroke
-  chainCtx.strokeStyle = `rgba(${lerp(226, 255, glow)}, ${lerp(232, 246, glow)}, ${lerp(240, 212, glow)}, ${(0.48 + glow * 0.4).toFixed(2)})`;
-  chainCtx.lineWidth = 0.9;
-  chainCtx.stroke();
-
-  // Tiny warm core bloom strictly inside the glass
-  const coreGlowGrad = chainCtx.createRadialGradient(0, 16.8, 0.5, 0, 16.8, 7.2);
-  coreGlowGrad.addColorStop(0, `rgba(255, 252, 236, ${(0.38 + glow * 0.62).toFixed(2)})`);
-  coreGlowGrad.addColorStop(1, "rgba(255, 214, 122, 0)");
-  chainCtx.fillStyle = coreGlowGrad;
-  chainCtx.beginPath();
-  chainCtx.arc(0, 16.8, 7.2, 0, Math.PI * 2);
-  chainCtx.fill();
-
-  // Minimalist hairpin LED filament
-  chainCtx.strokeStyle = `rgba(${lerp(246, 255, glow)}, ${lerp(212, 255, glow)}, ${lerp(144, 248, glow)}, ${(0.62 + glow * 0.38).toFixed(2)})`;
-  chainCtx.lineWidth = 1.05;
-  chainCtx.beginPath();
-  chainCtx.moveTo(-2.1, 8.6);
-  chainCtx.lineTo(-2.4, 17.0);
-  chainCtx.arc(0, 17.0, 2.4, Math.PI, 0, true);
-  chainCtx.lineTo(2.1, 8.6);
-  chainCtx.stroke();
-
-  // Dual specular glass highlights
-  chainCtx.strokeStyle = `rgba(255, 255, 255, ${(0.42 + glow * 0.28).toFixed(2)})`;
-  chainCtx.lineWidth = 1.3;
-  chainCtx.beginPath();
-  chainCtx.moveTo(-5.8, 13.8);
-  chainCtx.quadraticCurveTo(-7.1, 17.8, -4.4, 22.0);
-  chainCtx.stroke();
-
-  chainCtx.strokeStyle = `rgba(255, 248, 228, ${(0.28 + glow * 0.25).toFixed(2)})`;
-  chainCtx.lineWidth = 0.85;
-  chainCtx.beginPath();
-  chainCtx.moveTo(5.2, 21.8);
-  chainCtx.quadraticCurveTo(6.7, 19.6, 6.4, 17.2);
-  chainCtx.stroke();
-
-  // Sleek brushed satin-brass socket collar
-  const socketGrad = chainCtx.createLinearGradient(-4.5, 0, 4.5, 0);
-  socketGrad.addColorStop(0, "#4a4032");
-  socketGrad.addColorStop(0.35, "#e6d2aa");
-  socketGrad.addColorStop(0.6, "#b79c6c");
-  socketGrad.addColorStop(1, "#3f3628");
-  chainCtx.fillStyle = socketGrad;
-  chainCtx.beginPath();
-  chainCtx.roundRect(-4.1, 0.2, 8.2, 6.8, [2, 2, 1, 1]);
-  chainCtx.fill();
-
-  // Single minimalist collar ring accent
-  chainCtx.strokeStyle = "rgba(46, 38, 26, 0.45)";
-  chainCtx.lineWidth = 0.7;
-  chainCtx.beginPath();
-  chainCtx.moveTo(-4.0, 4.2);
-  chainCtx.lineTo(4.0, 4.2);
-  chainCtx.stroke();
-
-  // Tiny cord crimp bead where string joins the socket
-  const crimpGrad = chainCtx.createRadialGradient(-0.6, -0.6, 0.3, 0, 0, 2.5);
-  crimpGrad.addColorStop(0, "#f2e4c4");
-  crimpGrad.addColorStop(1, "#6b5a40");
-  chainCtx.fillStyle = crimpGrad;
-  chainCtx.beginPath();
-  chainCtx.arc(0, 0, 2.2, 0, Math.PI * 2);
-  chainCtx.fill();
 
   chainCtx.restore();
 
@@ -1367,6 +1484,18 @@ function setupLightChain() {
 
     if (chainState.pullArmed && !lightActivated) {
       chainState.releasePull = Math.max(chainState.housingPull, 1);
+      chainState.zipPhase = "anticipate";
+      chainState.zipTime = 0;
+      chainState.zipOffsetY = 0;
+      chainState.zipStretch = 1;
+      chainState.zipCanopyY = 0;
+      chainState.zipCanopyScaleX = 1;
+      chainState.zipCanopyScaleY = 1;
+      chainState.zipStartNodes = chainState.nodes.map((n) => ({ x: n.x, y: n.y }));
+      chainState.zipStartAnchorX = chainState.anchorX;
+      chainState.zipStartAngle = chainState.smoothFobAngle;
+      chainCanvas.style.pointerEvents = "none";
+      vibe(14);
     }
   };
 
