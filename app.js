@@ -34,7 +34,7 @@ let messaging = null;
 try { messaging = getMessaging(app); } catch (_) {}
 
 // State
-let me = localStorage.getItem("c4t_user") || "abhi";
+let me = localStorage.getItem("c4t_user") || "";
 let roomPin = localStorage.getItem("c4t_pin") || "";
 let partner = me === "abhi" ? "pratishtha" : "abhi";
 let partnerPresence = {};
@@ -73,6 +73,8 @@ const loginError = document.getElementById("login-error");
 const loginCard = document.getElementById("login-card");
 const fxLayer = document.getElementById("fx-layer");
 const cardShadowEl = document.getElementById("card-shadow-tight");
+const lightDarkness = document.getElementById("light-darkness");
+const chainCanvas = document.getElementById("chain-canvas");
 const pinFreezeWrap = document.getElementById("pin-freeze-wrap");
 const pinMaskDisplay = document.getElementById("pin-mask-display");
 const nailLeftEl = loginCard.querySelector(".nail-left");
@@ -135,21 +137,29 @@ if ("serviceWorker" in navigator) {
 
 // Login UI Handlers
 document.querySelectorAll(".user-btn").forEach((btn) => {
-  if (btn.dataset.user === me) btn.classList.add("active");
+  if (me && btn.dataset.user === me) btn.classList.add("active");
   else btn.classList.remove("active");
 
   btn.addEventListener("click", () => {
     document.querySelectorAll(".user-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     me = btn.dataset.user;
+    if (loginError.textContent === "Choose your profile first.") {
+      loginError.textContent = "";
+    }
   });
 });
 
 async function verifyAndEnter(user, pin) {
+  if (user !== "abhi" && user !== "pratishtha") {
+    loginError.textContent = "Choose your profile first.";
+    return;
+  }
   if (!pin) {
     loginError.textContent = "Enter the PIN.";
     return;
   }
+  // ...rest of verifyAndEnter stays identical...
 
   loginBtn.disabled = true;
   loginBtn.textContent = "Checking...";
@@ -217,6 +227,8 @@ const cardPhys = {
   vx: 0,
   vy: 0,
   angle: 0,
+  scale: 1,
+  targetScale: 1,
   omega: 0,
   nailX: 0,
   nailY: 0,
@@ -264,20 +276,22 @@ function resizeFxCanvas() {
   fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
-function getHalfExtents(angleRad) {
+function getHalfExtents(angleRad, scale = cardPhys.scale) {
+  const w = cardPhys.w * scale;
+  const h = cardPhys.h * scale;
   const c = Math.abs(Math.cos(angleRad));
   const s = Math.abs(Math.sin(angleRad));
   return {
-    hw: (cardPhys.w * c + cardPhys.h * s) * 0.5,
-    hh: (cardPhys.w * s + cardPhys.h * c) * 0.5
+    hw: (w * c + h * s) * 0.5,
+    hh: (w * s + h * c) * 0.5
   };
 }
 
 // Keeps horizontal/vertical travel space open on narrow or short mobile screens
 function getColHalfExtents(angleRad, vw, vh) {
-  const { hw, hh } = getHalfExtents(angleRad);
-  const maxColHW = Math.max(cardPhys.w * 0.5, vw * 0.5 - 24);
-  const maxColHH = Math.max(cardPhys.h * 0.5, vh * 0.5 - 24);
+  const { hw, hh } = getHalfExtents(angleRad, cardPhys.scale);
+  const maxColHW = Math.max(cardPhys.w * cardPhys.scale * 0.5, vw * 0.5 - 24);
+  const maxColHH = Math.max(cardPhys.h * cardPhys.scale * 0.5, vh * 0.5 - 24);
   return {
     hw,
     hh,
@@ -292,11 +306,11 @@ function normalizeAngle(rad) {
 
 function applyCardTransformAndShadow() {
   if (!cardPhys.w) return;
-  loginCard.style.transform = `translate3d(${cardPhys.cx - cardPhys.w / 2}px, ${cardPhys.cy - cardPhys.h / 2}px, 0) rotate(${cardPhys.angle}rad)`;
+  loginCard.style.transform = `translate3d(${cardPhys.cx - cardPhys.w / 2}px, ${cardPhys.cy - cardPhys.h / 2}px, 0) rotate(${cardPhys.angle}rad) scale(${cardPhys.scale.toFixed(4)})`;
 
   if (!cardShadowEl) return;
   const { vh } = getViewport();
-  const { hh } = getHalfExtents(cardPhys.angle);
+  const { hh } = getHalfExtents(cardPhys.angle, cardPhys.scale);
   const gap = Math.max(0, (vh - hh) - cardPhys.cy);
   const maxGap = Math.max(120, vh * 0.35);
   const proximity = 1 - Math.min(gap / maxGap, 1);
@@ -325,12 +339,14 @@ function spawnParticle(kind, x, y, vx, vy, size, maxLife, rotSpeed) {
 }
 
 function burstIceShards(count, spreadX = 240, baseUp = 260, sizeMin = 5, sizeMax = 11) {
+  const sc = cardPhys.scale;
   const c = Math.cos(cardPhys.angle);
   const s = Math.sin(cardPhys.angle);
-  const baseCX = cardPhys.cx - cardPhys.pinOffsetY * s;
-  const baseCY = cardPhys.cy + cardPhys.pinOffsetY * c;
-  const halfPinW = cardPhys.pinW * 0.5;
-  const halfPinH = cardPhys.pinH * 0.5;
+  const scaledOffY = cardPhys.pinOffsetY * sc;
+  const baseCX = cardPhys.cx - scaledOffY * s;
+  const baseCY = cardPhys.cy + scaledOffY * c;
+  const halfPinW = cardPhys.pinW * sc * 0.5;
+  const halfPinH = cardPhys.pinH * sc * 0.5;
 
   for (let i = 0; i < count; i++) {
     const lx = (Math.random() - 0.5) * 2 * halfPinW;
@@ -504,6 +520,12 @@ function stepLoginPhysics(ts) {
       cardPhys.omega = 0;
     }
   } else if (cardPhys.state === "falling" || cardPhys.state === "airborne") {
+    if (Math.abs(cardPhys.scale - cardPhys.targetScale) > 0.0008) {
+      cardPhys.scale += (cardPhys.targetScale - cardPhys.scale) * Math.min(1, dt * 11);
+      keepRunning = true;
+    } else {
+      cardPhys.scale = cardPhys.targetScale;
+    }
     cardPhys.vy += GRAVITY * dt;
     cardPhys.vx *= Math.pow(0.99, dt * 60);
     cardPhys.omega *= Math.pow(0.955, dt * 60);
@@ -688,6 +710,7 @@ function setupLoginPhysics() {
       nailLeftEl.classList.add("snapped");
       spawnParticle("nail", cardPhys.nailX, cardPhys.nailY, -90, -160, 7, 0.75, -8);
       cardPhys.state = "falling";
+      cardPhys.targetScale = 0.875;
       cardPhys.restAnglePicked = false;
       cardPhys.vx = -cardPhys.omega * (cardPhys.cy - cardPhys.nailY) * 0.16;
       cardPhys.vy = 55;
@@ -761,6 +784,430 @@ function setupLoginPhysics() {
   loginCard.addEventListener("pointercancel", endDrag);
 }
 
+// Overhead Pull-Chain Light Switch (Verlet Physics)
+let chainCtx = null;
+let chainRafId = null;
+let chainLastTs = 0;
+let chainW = 0;
+let chainH = 0;
+let chainActive = false;
+let lightActivated = false;
+let chainHiding = false;
+let chainFadeTimer = null;
+
+const CHAIN_NODES = 14;
+const BASE_SOCKET_Y = 14;
+const MAX_PULL = 72;
+const CLICK_THRESHOLD = 46;
+
+const chainState = {
+  anchorX: 0,
+  totalLen: 185,
+  segLen: 14,
+  housingPull: 0,
+  housingVel: 0,
+  nodes: [],
+  dragging: false,
+  pointerId: null,
+  grabIdx: -1,
+  ptrX: 0,
+  ptrY: 0,
+  prevPtrX: 0,
+  prevPtrY: 0,
+  lastPtrTime: 0,
+  glowPhase: 0
+};
+
+function initChainGeometry() {
+  if (!chainCanvas) return;
+  const { vw, vh } = getViewport();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chainW = vw;
+  chainH = vh;
+  chainCanvas.width = Math.round(vw * dpr);
+  chainCanvas.height = Math.round(vh * dpr);
+  chainCtx = chainCanvas.getContext("2d");
+  chainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  chainState.anchorX = vw * 0.5;
+  chainState.totalLen = Math.min(205, Math.max(145, vh * 0.265));
+  chainState.segLen = chainState.totalLen / (CHAIN_NODES - 1);
+
+  if (chainState.nodes.length === 0) {
+    for (let i = 0; i < CHAIN_NODES; i++) {
+      const ratio = i / (CHAIN_NODES - 1);
+      const y = BASE_SOCKET_Y + i * chainState.segLen;
+      const sway = Math.sin(ratio * Math.PI * 0.65) * 1.45;
+      chainState.nodes.push({
+        x: chainState.anchorX + ratio * 16,
+        y,
+        px: chainState.anchorX + ratio * 16 - sway,
+        py: y
+      });
+    }
+  } else {
+    chainState.nodes[0].x = chainState.anchorX;
+    chainState.nodes[0].y = BASE_SOCKET_Y + chainState.housingPull;
+  }
+}
+
+function findGrabNode(x, y) {
+  let bestIdx = -1;
+  let bestDist = 44;
+  for (let i = CHAIN_NODES - 1; i >= 6; i--) {
+    const n = chainState.nodes[i];
+    const hitRadius = i === CHAIN_NODES - 1 ? 48 : 34;
+    const d = Math.hypot(x - n.x, y - n.y);
+    if (d <= hitRadius && d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function hideAndDisposeChain() {
+  if (chainHiding) return;
+  chainHiding = true;
+  chainState.dragging = false;
+  chainState.grabIdx = -1;
+  chainCanvas.classList.add("chain-gone");
+
+  setTimeout(() => {
+    stopLightChain();
+    chainCanvas.style.display = "none";
+    if (lightDarkness) lightDarkness.style.display = "none";
+  }, 460);
+}
+
+function turnLightOn() {
+  if (lightActivated) return;
+  lightActivated = true;
+  vibe([24, 16, 12]);
+  loginScreen.classList.add("light-on");
+
+  if (chainFadeTimer) clearTimeout(chainFadeTimer);
+  chainFadeTimer = setTimeout(() => {
+    hideAndDisposeChain();
+  }, 240);
+}
+
+function stepLightChain(ts) {
+  if (!chainActive || !chainCtx) {
+    chainRafId = null;
+    return;
+  }
+
+  const dt = Math.min(0.025, Math.max(0.004, (ts - chainLastTs) / 1000 || 0.016));
+  chainLastTs = ts;
+  chainState.glowPhase += dt;
+
+  const { nodes, anchorX, segLen } = chainState;
+
+  // Housing spring return when not pulling downward
+  if (chainState.dragging && chainState.grabIdx >= 0 && !lightActivated) {
+    const restDist = chainState.grabIdx * segLen;
+    const verticalExcess = (chainState.ptrY - BASE_SOCKET_Y) - restDist;
+    const targetPull = verticalExcess > 0 ? Math.min(MAX_PULL, verticalExcess * 0.78) : 0;
+    chainState.housingPull += (targetPull - chainState.housingPull) * Math.min(1, dt * 20);
+    chainState.housingVel = 0;
+
+    if (chainState.housingPull >= CLICK_THRESHOLD) {
+      chainState.housingPull = Math.min(MAX_PULL, chainState.housingPull + 5);
+      turnLightOn();
+    }
+  } else {
+    const springAcc = -260 * chainState.housingPull - 22 * chainState.housingVel;
+    chainState.housingVel += springAcc * dt;
+    chainState.housingPull += chainState.housingVel * dt;
+    if (chainState.housingPull < 0) {
+      chainState.housingPull = 0;
+      chainState.housingVel *= -0.2;
+    }
+  }
+
+  const topY = BASE_SOCKET_Y + chainState.housingPull;
+
+  // Verlet integration with gravity & gentle air damping
+  const gravityStep = 1850 * dt * dt;
+  for (let i = 1; i < CHAIN_NODES; i++) {
+    if (chainState.dragging && i === chainState.grabIdx) continue;
+    const n = nodes[i];
+    const vx = (n.x - n.px) * 0.988;
+    const vy = (n.y - n.py) * 0.988;
+    n.px = n.x;
+    n.py = n.y;
+    n.x += vx;
+    n.y += vy + gravityStep;
+  }
+
+  // Constrain grabbed node within reach from current socket position
+  let pinnedX = 0;
+  let pinnedY = 0;
+  if (chainState.dragging && chainState.grabIdx >= 0) {
+    const maxReach = chainState.grabIdx * segLen;
+    const dx = chainState.ptrX - anchorX;
+    const dy = chainState.ptrY - topY;
+    const d = Math.hypot(dx, dy);
+    if (d > maxReach && d > 0) {
+      pinnedX = anchorX + (dx / d) * maxReach;
+      pinnedY = topY + (dy / d) * maxReach;
+    } else {
+      pinnedX = chainState.ptrX;
+      pinnedY = Math.max(topY + 4, chainState.ptrY);
+    }
+  }
+
+  // Inextensible bead-chain constraint solver
+  for (let iter = 0; iter < 10; iter++) {
+    nodes[0].x = anchorX;
+    nodes[0].y = topY;
+    if (chainState.dragging && chainState.grabIdx >= 0) {
+      nodes[chainState.grabIdx].x = pinnedX;
+      nodes[chainState.grabIdx].y = pinnedY;
+    }
+
+    for (let i = 0; i < CHAIN_NODES - 1; i++) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy) || 0.0001;
+      const diff = (dist - segLen) / dist;
+
+      const aPinned = i === 0 || (chainState.dragging && i === chainState.grabIdx);
+      const bPinned = chainState.dragging && i + 1 === chainState.grabIdx;
+
+      if (aPinned && !bPinned) {
+        b.x -= dx * diff;
+        b.y -= dy * diff;
+      } else if (!aPinned && bPinned) {
+        a.x += dx * diff;
+        a.y += dy * diff;
+      } else if (!aPinned && !bPinned) {
+        a.x += dx * diff * 0.5;
+        a.y += dy * diff * 0.5;
+        b.x -= dx * diff * 0.5;
+        b.y -= dy * diff * 0.5;
+      }
+    }
+  }
+
+  // Draw ceiling mount, sliding rod, metallic beads, and pull fob
+  chainCtx.clearRect(0, 0, chainW, chainH);
+
+  // Subtle ambient rim halo near the fob while untouched
+  const fob = nodes[CHAIN_NODES - 1];
+  const prev = nodes[CHAIN_NODES - 2];
+  const fobAngle = Math.atan2(fob.y - prev.y, fob.x - prev.x) - Math.PI / 2;
+
+  if (!lightActivated) {
+    const pulse = 0.22 + 0.08 * Math.sin(chainState.glowPhase * 2.2);
+    const halo = chainCtx.createRadialGradient(fob.x, fob.y + 8, 2, fob.x, fob.y + 8, 36);
+    halo.addColorStop(0, `rgba(218, 200, 160, ${pulse.toFixed(3)})`);
+    halo.addColorStop(1, "rgba(218, 200, 160, 0)");
+    chainCtx.fillStyle = halo;
+    chainCtx.beginPath();
+    chainCtx.arc(fob.x, fob.y + 8, 36, 0, Math.PI * 2);
+    chainCtx.fill();
+  }
+
+  // Sliding internal switch rod
+  chainCtx.strokeStyle = "rgba(155, 162, 176, 0.72)";
+  chainCtx.lineWidth = 2.6;
+  chainCtx.beginPath();
+  chainCtx.moveTo(anchorX, 4);
+  chainCtx.lineTo(anchorX, topY);
+  chainCtx.stroke();
+
+  // Ceiling housing plate & eyelet
+  const capGrad = chainCtx.createLinearGradient(anchorX - 18, 0, anchorX + 18, 0);
+  capGrad.addColorStop(0, "#2f333c");
+  capGrad.addColorStop(0.5, "#6b7280");
+  capGrad.addColorStop(1, "#2a2d35");
+  chainCtx.fillStyle = capGrad;
+  chainCtx.beginPath();
+  chainCtx.roundRect(anchorX - 18, -2, 36, 12, [0, 0, 8, 8]);
+  chainCtx.fill();
+
+  chainCtx.fillStyle = "#8a92a2";
+  chainCtx.beginPath();
+  chainCtx.arc(anchorX, topY, 4.2, 0, Math.PI * 2);
+  chainCtx.fill();
+
+  // Thin connecting chain wire
+  chainCtx.strokeStyle = "rgba(150, 158, 172, 0.55)";
+  chainCtx.lineWidth = 1.1;
+  chainCtx.beginPath();
+  chainCtx.moveTo(nodes[0].x, nodes[0].y);
+  for (let i = 1; i < CHAIN_NODES; i++) {
+    chainCtx.lineTo(nodes[i].x, nodes[i].y);
+  }
+  chainCtx.stroke();
+
+  // Ball-chain beads
+  for (let i = 1; i < CHAIN_NODES - 1; i++) {
+    const n = nodes[i];
+    const beadGrad = chainCtx.createRadialGradient(n.x - 1, n.y - 1.1, 0.4, n.x, n.y, 3.2);
+    beadGrad.addColorStop(0, "#e2e6ef");
+    beadGrad.addColorStop(0.55, "#8790a2");
+    beadGrad.addColorStop(1, "#353944");
+    chainCtx.fillStyle = beadGrad;
+    chainCtx.beginPath();
+    chainCtx.arc(n.x, n.y, 3.05, 0, Math.PI * 2);
+    chainCtx.fill();
+  }
+
+  // Weighted brass/silver teardrop pull fob
+  chainCtx.save();
+  chainCtx.translate(fob.x, fob.y);
+  chainCtx.rotate(fobAngle);
+
+  const fobGrad = chainCtx.createRadialGradient(-3.2, 7, 1, 0, 10, 13);
+  fobGrad.addColorStop(0, "#f2e7cc");
+  fobGrad.addColorStop(0.45, "#b7a178");
+  fobGrad.addColorStop(1, "#4c4130");
+
+  chainCtx.fillStyle = fobGrad;
+  chainCtx.beginPath();
+  chainCtx.moveTo(0, 0);
+  chainCtx.bezierCurveTo(6.5, 4, 8.2, 13.5, 6.2, 18.5);
+  chainCtx.arc(0, 18.2, 6.2, 0.05, Math.PI - 0.05);
+  chainCtx.bezierCurveTo(-8.2, 13.5, -6.5, 4, 0, 0);
+  chainCtx.closePath();
+  chainCtx.fill();
+
+  // Highlight stripe along fob rim
+  chainCtx.strokeStyle = "rgba(255, 248, 224, 0.42)";
+  chainCtx.lineWidth = 0.9;
+  chainCtx.beginPath();
+  chainCtx.moveTo(-2.2, 5.5);
+  chainCtx.quadraticCurveTo(-4.6, 12.2, -3.1, 18.2);
+  chainCtx.stroke();
+
+  // Progress cue ring near the top cap while pulling downward
+  if (chainState.dragging && !lightActivated && chainState.housingPull > 4) {
+    const pct = Math.min(1, chainState.housingPull / CLICK_THRESHOLD);
+    chainCtx.strokeStyle = `rgba(245, 224, 168, ${(0.28 + pct * 0.52).toFixed(2)})`;
+    chainCtx.lineWidth = 1.6;
+    chainCtx.beginPath();
+    chainCtx.arc(0, 14, 13, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+    chainCtx.stroke();
+  }
+
+  chainCtx.restore();
+
+  chainRafId = requestAnimationFrame(stepLightChain);
+}
+
+function handleChainResize() {
+  if (!chainActive) return;
+  initChainGeometry();
+}
+
+function setupLightChain() {
+  if (!chainCanvas) {
+    loginScreen.classList.add("light-on");
+    return;
+  }
+
+  chainActive = true;
+  initChainGeometry();
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", handleChainResize);
+  } else {
+    window.addEventListener("resize", handleChainResize);
+  }
+
+  chainCanvas.addEventListener("pointermove", (e) => {
+    if (!chainActive || chainHiding) return;
+    if (!chainState.dragging) {
+      const hoverIdx = findGrabNode(e.clientX, e.clientY);
+      chainCanvas.style.cursor = hoverIdx >= 0 ? "grab" : "default";
+      return;
+    }
+    if (e.pointerId !== chainState.pointerId) return;
+    chainState.prevPtrX = chainState.ptrX;
+    chainState.prevPtrY = chainState.ptrY;
+    chainState.ptrX = e.clientX;
+    chainState.ptrY = e.clientY;
+    chainState.lastPtrTime = performance.now();
+  });
+
+  chainCanvas.addEventListener("pointerdown", (e) => {
+    if (!chainActive || chainHiding || lightActivated) return;
+    const hitIdx = findGrabNode(e.clientX, e.clientY);
+    if (hitIdx < 0) return;
+
+    chainState.dragging = true;
+    chainState.pointerId = e.pointerId;
+    chainState.grabIdx = hitIdx;
+    chainState.ptrX = e.clientX;
+    chainState.ptrY = e.clientY;
+    chainState.prevPtrX = e.clientX;
+    chainState.prevPtrY = e.clientY;
+    chainState.lastPtrTime = performance.now();
+    chainCanvas.style.cursor = "grabbing";
+    try { chainCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+
+  const endChainPull = (e) => {
+    if (!chainState.dragging || e.pointerId !== chainState.pointerId) return;
+    const idx = chainState.grabIdx;
+    const node = chainState.nodes[idx];
+    const throwVx = Math.max(-22, Math.min(22, (chainState.ptrX - chainState.prevPtrX) * 0.7));
+    const throwVy = Math.max(-18, Math.min(18, (chainState.ptrY - chainState.prevPtrY) * 0.45));
+
+    // Tiny sideways swing if just tapped without pulling down
+    if (!lightActivated && chainState.housingPull < 6 && Math.abs(throwVx) < 1) {
+      node.px = node.x - (Math.random() > 0.5 ? 1 : -1) * 4.5;
+    } else if (node) {
+      node.px = node.x - throwVx;
+      node.py = node.y - throwVy;
+    }
+
+    chainState.dragging = false;
+    chainState.pointerId = null;
+    chainState.grabIdx = -1;
+    chainCanvas.style.cursor = "default";
+    try { chainCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+
+    if (lightActivated) {
+      if (chainFadeTimer) clearTimeout(chainFadeTimer);
+      hideAndDisposeChain();
+    }
+  };
+
+  chainCanvas.addEventListener("pointerup", endChainPull);
+  chainCanvas.addEventListener("pointercancel", endChainPull);
+
+  chainLastTs = performance.now();
+  chainRafId = requestAnimationFrame(stepLightChain);
+}
+
+function stopLightChain() {
+  chainActive = false;
+  if (chainFadeTimer) {
+    clearTimeout(chainFadeTimer);
+    chainFadeTimer = null;
+  }
+  if (chainRafId) {
+    cancelAnimationFrame(chainRafId);
+    chainRafId = null;
+  }
+  if (window.visualViewport) {
+    window.visualViewport.removeEventListener("resize", handleChainResize);
+  } else {
+    window.removeEventListener("resize", handleChainResize);
+  }
+  if (chainCtx) {
+    chainCtx.clearRect(0, 0, chainW, chainH);
+  }
+}
+
+setupLightChain();
+
 function stopLoginPhysics() {
   loginPhysicsActive = false;
   if (loginRafId) {
@@ -771,11 +1218,12 @@ function stopLoginPhysics() {
   if (fxCtx) {
     fxCtx.clearRect(0, 0, fxCanvasW, fxCanvasH);
   }
+  stopLightChain();
 }
 
 setupLoginPhysics();
 
-if (roomPin && me) {
+if (roomPin && (me === "abhi" || me === "pratishtha")) {
   verifyAndEnter(me, roomPin);
 }
 
