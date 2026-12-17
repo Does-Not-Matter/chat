@@ -174,6 +174,8 @@ async function verifyAndEnter(user, pin) {
     await startChat();
   } catch (_) {
     localStorage.removeItem("c4t_pin");
+    document.documentElement.classList.remove("has-session");
+    if (!chainActive && !lightActivated) setupLightChain();
     loginError.textContent = "Incorrect PIN.";
   } finally {
     if (loginUnlocked) loginBtn.disabled = false;
@@ -799,6 +801,12 @@ const CHAIN_NODES = 14;
 const BASE_SOCKET_Y = 10;
 const MAX_PULL = 86;
 const CLICK_THRESHOLD = 56;
+// Cartoon snap-up durations (5% slower)
+const ZIP_ANTICIPATE_DUR = 0.084;  // was 0.08
+const ZIP_UP_DUR = 0.2625;         // was 0.25
+const ZIP_BONK_DUR = 0.1365;       // was 0.13
+const ZIP_POP_DUR = 0.147;         // was 0.14
+const ZIP_CANOPY_DUR = ZIP_BONK_DUR + ZIP_POP_DUR; // 0.2835 (was 0.27)
 
 const chainState = {
   anchorX: 0,
@@ -1077,7 +1085,7 @@ function stepLightChain(ts) {
     chainState.zipTime += dt;
 
     if (chainState.zipPhase === "anticipate") {
-      const p = Math.min(1, chainState.zipTime / 0.08);
+      const p = Math.min(1, chainState.zipTime / ZIP_ANTICIPATE_DUR);
       const ease = Math.sin(p * Math.PI * 0.5);
       chainState.zipOffsetY = 8 * ease;
       chainState.zipStretch = 1 - 0.09 * ease;
@@ -1099,7 +1107,7 @@ function stepLightChain(ts) {
         vibe(10);
       }
     } else if (chainState.zipPhase === "zipping") {
-      const t = Math.min(1, chainState.zipTime / 0.25);
+      const t = Math.min(1, chainState.zipTime / ZIP_UP_DUR);
       const startFob = chainState.zipStartNodes[CHAIN_NODES - 1];
       const distToHide = (startFob.y + 34) - BASE_SOCKET_Y + 8;
 
@@ -1132,20 +1140,20 @@ function stepLightChain(ts) {
         vibe(14);
       }
     } else if (chainState.zipPhase === "canopy") {
-      if (chainState.zipTime <= 0.13) {
-        const p = chainState.zipTime / 0.13;
+      if (chainState.zipTime <= ZIP_BONK_DUR) {
+        const p = chainState.zipTime / ZIP_BONK_DUR;
         const bounce = Math.sin(p * Math.PI);
         chainState.zipCanopyScaleX = 1 + 0.36 * bounce;
         chainState.zipCanopyScaleY = 1 - 0.44 * bounce;
         chainState.zipCanopyY = -2.2 * bounce;
       } else {
-        const p = Math.min(1, (chainState.zipTime - 0.13) / 0.14);
+        const p = Math.min(1, (chainState.zipTime - ZIP_BONK_DUR) / ZIP_POP_DUR);
         chainState.zipCanopyScaleX = 1 - 0.22 * p;
         chainState.zipCanopyScaleY = 1 + 0.3 * p;
         chainState.zipCanopyY = -26 * Math.pow(p, 2.5);
       }
 
-      if (chainState.zipTime >= 0.27) {
+      if (chainState.zipTime >= ZIP_CANOPY_DUR) {
         hideAndDisposeChain();
         return;
       }
@@ -1168,7 +1176,7 @@ function stepLightChain(ts) {
 
     // Cartoon vertical speed lines trailing behind the zipping bulb
     if (chainState.zipPhase === "zipping") {
-      const zt = Math.min(1, chainState.zipTime / 0.25);
+      const zt = Math.min(1, chainState.zipTime / ZIP_UP_DUR);
       if (zt > 0.08) {
         const lineLen = 14 + 42 * zt;
         const lineAlpha = (0.28 + 0.34 * zt) * (1 - Math.max(0, (zt - 0.85) / 0.15));
@@ -1340,8 +1348,8 @@ function stepLightChain(ts) {
   }
 
   // Comic radial pop ticks as the bulb slams inside the canopy
-  if (chainState.zipPhase === "canopy" && chainState.zipTime <= 0.13) {
-    const pp = Math.min(1, chainState.zipTime / 0.13);
+  if (chainState.zipPhase === "canopy" && chainState.zipTime <= ZIP_BONK_DUR) {
+    const pp = Math.min(1, chainState.zipTime / ZIP_BONK_DUR);
     const rIn = 8 + 10 * pp;
     const rOut = 15 + 14 * pp;
     const popAlpha = (1 - pp) * 0.88;
@@ -1526,7 +1534,9 @@ function stopLightChain() {
   }
 }
 
-setupLightChain();
+if (!(roomPin && (me === "abhi" || me === "pratishtha"))) {
+  setupLightChain();
+}
 
 function stopLoginPhysics() {
   loginPhysicsActive = false;
@@ -1550,6 +1560,7 @@ if (roomPin && (me === "abhi" || me === "pratishtha")) {
 async function startChat() {
   partner = me === "abhi" ? "pratishtha" : "abhi";
   loginScreen.classList.add("hidden");
+  document.documentElement.classList.remove("has-session");
   stopLoginPhysics();
   appScreen.classList.remove("hidden");
   document.getElementById("partner-name").textContent = USERS[partner].name;
