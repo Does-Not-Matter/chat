@@ -73,6 +73,7 @@ const loginError = document.getElementById("login-error");
 const loginCard = document.getElementById("login-card");
 const fxLayer = document.getElementById("fx-layer");
 const pinFreezeWrap = document.getElementById("pin-freeze-wrap");
+const pinMaskDisplay = document.getElementById("pin-mask-display");
 const nailLeftEl = loginCard.querySelector(".nail-left");
 const nailRightEl = loginCard.querySelector(".nail-right");
 const messagesContainer = document.getElementById("messages-container");
@@ -179,6 +180,23 @@ pinInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") verifyAndEnter(me, pinInput.value.trim());
 });
 
+function syncPinMask() {
+  if (!pinMaskDisplay) return;
+  const len = pinInput.value.length;
+  if (len > 0) {
+    pinMaskDisplay.textContent = "•".repeat(len);
+    pinMaskDisplay.classList.remove("is-placeholder");
+  } else {
+    pinMaskDisplay.textContent = "••••";
+    pinMaskDisplay.classList.add("is-placeholder");
+  }
+}
+
+pinInput.addEventListener("input", syncPinMask);
+pinInput.addEventListener("keyup", syncPinMask);
+pinInput.addEventListener("change", syncPinMask);
+syncPinMask();
+
 // Frozen Login Card Physics State
 let loginUnlocked = false;
 let loginPhysicsActive = false;
@@ -202,6 +220,7 @@ const cardPhys = {
   fallStartY: 0,
   floorHitOnce: false,
   targetRestAngle: 0.1,
+  restAnglePicked: false,
   iceStage: 0,
   wallHits: 0,
   lastWallHitAt: 0,
@@ -336,6 +355,7 @@ function registerWallHit(side, impactSpeed) {
   const now = performance.now();
   if (now - cardPhys.lastWallHitAt < 220) return;
   cardPhys.lastWallHitAt = now;
+  cardPhys.restAnglePicked = false;
 
   if (cardPhys.iceStage >= 1 && cardPhys.iceStage < 4) {
     cardPhys.wallHits += 1;
@@ -417,22 +437,40 @@ function stepLoginPhysics(ts) {
     }
   } else if (cardPhys.state === "falling" || cardPhys.state === "airborne") {
     cardPhys.vy += GRAVITY * dt;
-    cardPhys.vx *= Math.pow(0.992, dt * 60);
-    cardPhys.omega *= Math.pow(0.985, dt * 60);
+    cardPhys.vx *= Math.pow(0.99, dt * 60);
+    cardPhys.omega *= Math.pow(0.955, dt * 60);
+
+    // Subtle bottom-heavy pull while airborne so it doesn't flip or roll excessively
+    const preFloor = getHalfExtents(cardPhys.angle);
+    if (cardPhys.cy < vh - preFloor.hh - 4) {
+      const airNormA = normalizeAngle(cardPhys.angle);
+      cardPhys.angle = airNormA;
+      cardPhys.omega += (-6.5 * airNormA - 2.6 * cardPhys.omega) * dt;
+    }
 
     cardPhys.cx += cardPhys.vx * dt;
     cardPhys.cy += cardPhys.vy * dt;
     cardPhys.angle += cardPhys.omega * dt;
 
+    // Soft tilt ceiling (~31.5 deg) so impacts never spin it upside down
+    const MAX_TILT = 0.55;
+    if (cardPhys.angle > MAX_TILT) {
+      cardPhys.angle = MAX_TILT;
+      if (cardPhys.omega > 0) cardPhys.omega *= -0.25;
+    } else if (cardPhys.angle < -MAX_TILT) {
+      cardPhys.angle = -MAX_TILT;
+      if (cardPhys.omega < 0) cardPhys.omega *= -0.25;
+    }
+
     const { hw, hh } = getHalfExtents(cardPhys.angle);
 
-    // Side wall collisions
+    // Side wall collisions with damped recoil tilt
     if (cardPhys.cx <= hw) {
       cardPhys.cx = hw;
       if (cardPhys.vx < 0) {
         const impact = Math.abs(cardPhys.vx);
-        cardPhys.vx = impact * 0.62;
-        cardPhys.omega += (cardPhys.vy / 950) * 1.2 - 0.7;
+        cardPhys.vx = impact * 0.52;
+        cardPhys.omega = Math.max(-2.6, Math.min(2.6, cardPhys.omega * 0.4 + Math.min(1.3, impact / 850)));
         if (cardPhys.state === "airborne" && impact >= 110) {
           registerWallHit("left", impact);
         }
@@ -441,8 +479,8 @@ function stepLoginPhysics(ts) {
       cardPhys.cx = vw - hw;
       if (cardPhys.vx > 0) {
         const impact = Math.abs(cardPhys.vx);
-        cardPhys.vx = -impact * 0.62;
-        cardPhys.omega += -(cardPhys.vy / 950) * 1.2 + 0.7;
+        cardPhys.vx = -impact * 0.52;
+        cardPhys.omega = Math.max(-2.6, Math.min(2.6, cardPhys.omega * 0.4 - Math.min(1.3, impact / 850)));
         if (cardPhys.state === "airborne" && impact >= 110) {
           registerWallHit("right", impact);
         }
@@ -453,12 +491,13 @@ function stepLoginPhysics(ts) {
     if (cardPhys.cy <= hh) {
       cardPhys.cy = hh;
       if (cardPhys.vy < 0) {
-        cardPhys.vy = -cardPhys.vy * 0.45;
-        cardPhys.vx *= 0.9;
+        cardPhys.vy = -cardPhys.vy * 0.35;
+        cardPhys.vx *= 0.88;
+        cardPhys.omega *= 0.55;
       }
     }
 
-    // Floor collision with damped bounce & slight tilt
+    // Floor collision with critically damped settle into natural tilt
     const floorY = vh - hh;
     if (cardPhys.cy >= floorY) {
       cardPhys.cy = floorY;
@@ -471,16 +510,25 @@ function stepLoginPhysics(ts) {
         } else if (impact > 280) {
           vibe(12);
         }
-        cardPhys.vy = impact > 140 ? -impact * 0.34 : 0;
-        cardPhys.vx *= 0.85;
-        cardPhys.omega += (cardPhys.vx / 1300) * 0.4;
+        cardPhys.vy = impact > 150 ? -impact * 0.28 : 0;
+        cardPhys.vx *= 0.84;
+        cardPhys.omega = cardPhys.omega * 0.35 + (cardPhys.vx / 4200);
       }
 
-      if (Math.abs(cardPhys.vy) < 18) {
-        cardPhys.vx *= Math.pow(0.87, dt * 60);
+      if (Math.abs(cardPhys.vy) < 40) {
+        cardPhys.vx *= Math.pow(0.8, dt * 60);
         const normA = normalizeAngle(cardPhys.angle);
         cardPhys.angle = normA;
-        const restore = -22 * (normA - cardPhys.targetRestAngle) - 5.2 * cardPhys.omega;
+
+        if (!cardPhys.restAnglePicked) {
+          cardPhys.restAnglePicked = true;
+          const dir = Math.abs(normA) > 0.025
+            ? Math.sign(normA)
+            : (Math.abs(cardPhys.vx) > 25 ? Math.sign(cardPhys.vx) : (Math.random() > 0.5 ? 1 : -1));
+          cardPhys.targetRestAngle = dir * (0.045 + Math.min(0.055, Math.abs(normA) * 0.2));
+        }
+
+        const restore = -30 * (normA - cardPhys.targetRestAngle) - 11.2 * cardPhys.omega;
         cardPhys.omega += restore * dt;
       }
     }
@@ -495,10 +543,10 @@ function stepLoginPhysics(ts) {
 
     const settled =
       cardPhys.cy >= vh - post.hh - 1.5 &&
-      Math.abs(cardPhys.vx) < 6 &&
-      Math.abs(cardPhys.vy) < 10 &&
+      Math.abs(cardPhys.vx) < 8 &&
+      Math.abs(cardPhys.vy) < 12 &&
       Math.abs(cardPhys.omega) < 0.04 &&
-      Math.abs(normalizeAngle(cardPhys.angle) - cardPhys.targetRestAngle) < 0.015;
+      Math.abs(normalizeAngle(cardPhys.angle) - cardPhys.targetRestAngle) < 0.012;
 
     if (settled) {
       cardPhys.vx = 0;
@@ -575,10 +623,10 @@ function setupLoginPhysics() {
       spawnParticle("fx-nail", cardPhys.nailX, cardPhys.nailY, -90, -160, 0, 0.75, -8);
       cardPhys.state = "falling";
       cardPhys.fallStartY = cardPhys.cy;
-      cardPhys.vx = -cardPhys.omega * (cardPhys.cy - cardPhys.nailY) * 0.22;
-      cardPhys.vy = 50;
-      cardPhys.omega = cardPhys.omega * 0.3 - 0.5;
-      cardPhys.targetRestAngle = (Math.random() > 0.5 ? 1 : -1) * (0.06 + Math.random() * 0.08);
+      cardPhys.restAnglePicked = false;
+      cardPhys.vx = -cardPhys.omega * (cardPhys.cy - cardPhys.nailY) * 0.16;
+      cardPhys.vy = 55;
+      cardPhys.omega = cardPhys.omega * 0.25 - 0.35;
       vibe(14);
       ensureLoginLoop();
       return;
@@ -610,7 +658,7 @@ function setupLoginPhysics() {
 
     cardPhys.cx = nextCx;
     cardPhys.cy = nextCy;
-    cardPhys.angle = normalizeAngle(cardPhys.angle + moveDx * 0.0022);
+    cardPhys.angle = Math.max(-0.28, Math.min(0.28, normalizeAngle(cardPhys.angle + moveDx * 0.0011)));
     applyCardTransformAndShadow();
 
     const now = performance.now();
@@ -639,9 +687,9 @@ function setupLoginPhysics() {
 
     cardPhys.vx = vx;
     cardPhys.vy = vy;
-    const torque = (cardPhys.grabDX * vy - cardPhys.grabDY * vx) / 110000;
-    cardPhys.omega = Math.max(-7, Math.min(7, torque));
-    cardPhys.targetRestAngle = Math.max(-0.17, Math.min(0.17, (vx >= 0 ? 1 : -1) * (0.05 + Math.random() * 0.09)));
+    const torque = (cardPhys.grabDX * vy - cardPhys.grabDY * vx) / 260000;
+    cardPhys.omega = Math.max(-2.6, Math.min(2.6, torque));
+    cardPhys.restAnglePicked = false;
     cardPhys.state = "airborne";
     ensureLoginLoop();
   };
