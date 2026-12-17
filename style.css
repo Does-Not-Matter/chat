@@ -57,6 +57,8 @@ body {
 .fx-layer {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   overflow: hidden;
   z-index: 40;
@@ -66,7 +68,7 @@ body {
   position: relative;
   background: var(--bg-secondary);
   border: 1px solid var(--border-subtle);
-  box-shadow: 0 20px 42px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.34);
   padding: 30px 24px 24px;
   border-radius: 20px;
   width: 100%;
@@ -76,7 +78,18 @@ body {
   gap: 14px;
   touch-action: none;
   z-index: 10;
-  will-change: transform, box-shadow;
+  will-change: transform;
+}
+
+.card-shadow-tight {
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  box-shadow: 0 5px 14px -2px rgba(0, 0, 0, 0.74);
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+  will-change: opacity;
 }
 
 .login-card.physics-active {
@@ -248,26 +261,46 @@ body {
   border-radius: 12px;
   pointer-events: none;
   overflow: hidden;
-  transition: opacity 0.32s ease, transform 0.32s ease;
+  transform: translateZ(0);
+  transition: opacity 0.3s ease, transform 0.3s ease;
 }
 
 .ice-frost {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse at 14% 12%, rgba(92, 188, 238, 0.24) 0%, transparent 46%),
-    radial-gradient(ellipse at 86% 88%, rgba(44, 134, 196, 0.26) 0%, transparent 50%),
-    linear-gradient(122deg, rgba(64, 158, 214, 0.22) 0%, rgba(16, 48, 76, 0.14) 46%, rgba(84, 180, 232, 0.18) 100%),
-    linear-gradient(108deg, transparent 30%, rgba(132, 212, 250, 0.08) 44%, transparent 54%);
-  border: 1px solid rgba(98, 188, 238, 0.46);
+    radial-gradient(ellipse at 14% 12%, rgba(92, 188, 238, 0.28) 0%, transparent 46%),
+    radial-gradient(ellipse at 86% 88%, rgba(44, 134, 196, 0.3) 0%, transparent 50%),
+    linear-gradient(122deg, rgba(64, 158, 214, 0.26) 0%, rgba(16, 48, 76, 0.2) 46%, rgba(84, 180, 232, 0.22) 100%),
+    linear-gradient(108deg, transparent 30%, rgba(132, 212, 250, 0.1) 44%, transparent 54%);
+  border: 1px solid rgba(98, 188, 238, 0.48);
   border-radius: 12px;
   box-shadow:
     inset 0 0 18px rgba(10, 44, 72, 0.5),
-    inset 0 0 6px rgba(82, 178, 230, 0.2),
-    inset 0 1px 0 rgba(164, 224, 252, 0.26);
-  backdrop-filter: blur(1.4px);
-  -webkit-backdrop-filter: blur(1.4px);
-  transition: opacity 0.25s ease, backdrop-filter 0.25s ease;
+    inset 0 0 6px rgba(82, 178, 230, 0.22),
+    inset 0 1px 0 rgba(164, 224, 252, 0.28);
+  transition: opacity 0.22s ease;
+}
+
+/* Progressive Ice Damage Stages */
+.pin-freeze-wrap[data-ice-stage="1"] .crack-l1 { opacity: 1; }
+.pin-freeze-wrap[data-ice-stage="1"] .ice-frost { opacity: 0.9; }
+
+.pin-freeze-wrap[data-ice-stage="2"] .crack-l1,
+.pin-freeze-wrap[data-ice-stage="2"] .crack-l2 { opacity: 1; }
+.pin-freeze-wrap[data-ice-stage="2"] .ice-frost { opacity: 0.78; }
+
+.pin-freeze-wrap[data-ice-stage="3"] .crack-l1,
+.pin-freeze-wrap[data-ice-stage="3"] .crack-l2,
+.pin-freeze-wrap[data-ice-stage="3"] .crack-l3 { opacity: 1; }
+.pin-freeze-wrap[data-ice-stage="3"] .ice-frost {
+  opacity: 0.64;
+  border-color: rgba(124, 204, 244, 0.62);
+}
+
+.pin-freeze-wrap[data-ice-stage="4"] .ice-overlay {
+  opacity: 0;
+  transform: scale(1.06);
 }
 
 .ice-cracks {
@@ -355,28 +388,6 @@ body {
   35% { transform: scale(0.975) translateX(-1.5px); }
   70% { transform: scale(1.01) translateX(1.5px); }
   100% { transform: scale(1); }
-}
-
-/* Ice Shards & Snapped Nail FX */
-.fx-shard {
-  position: absolute;
-  top: 0;
-  left: 0;
-  background: linear-gradient(135deg, rgba(168, 224, 252, 0.8), rgba(56, 146, 206, 0.48));
-  clip-path: polygon(50% 0%, 100% 35%, 72% 100%, 12% 82%);
-  box-shadow: 0 0 5px rgba(96, 188, 238, 0.35);
-  will-change: transform, opacity;
-}
-
-.fx-nail {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 32%, #d5d9e2 0%, #6d7380 58%, #34373e 100%);
-  will-change: transform, opacity;
 }
 
 .primary-btn {
