@@ -1133,11 +1133,11 @@ function stepLightChain(ts) {
   chainCtx.stroke();
 
   // Plain metallic cap overlapping the neck
-  const capGrad = chainCtx.createLinearGradient(-3.8, 0, 3.8, 0);
-  capGrad.addColorStop(0, "#3a3e47");
-  capGrad.addColorStop(0.45, "#a4aab6");
-  capGrad.addColorStop(1, "#32363e");
-  chainCtx.fillStyle = capGrad;
+  const bulbCapGrad = chainCtx.createLinearGradient(-3.8, 0, 3.8, 0);
+  bulbCapGrad.addColorStop(0, "#3a3e47");
+  bulbCapGrad.addColorStop(0.45, "#a4aab6");
+  bulbCapGrad.addColorStop(1, "#32363e");
+  chainCtx.fillStyle = bulbCapGrad;
   chainCtx.beginPath();
   chainCtx.roundRect(-3.6, -1, 7.2, 5.8, [1.8, 1.8, 0.8, 0.8]);
   chainCtx.fill();
