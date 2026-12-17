@@ -10,7 +10,18 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=34" />
+  <link rel="stylesheet" href="./style.css?v=42" />
+  <script>
+    (function () {
+      try {
+        var u = localStorage.getItem("c4t_user");
+        var p = localStorage.getItem("c4t_pin");
+        if (p && (u === "abhi" || u === "pratishtha")) {
+          document.documentElement.classList.add("has-session");
+        }
+      } catch (_) {}
+    })();
+  </script>
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -237,6 +248,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=41"></script>
+  <script type="module" src="./app.js?v=42"></script>
 </body>
 </html>
