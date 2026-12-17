@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=31" />
+  <link rel="stylesheet" href="./style.css?v=33" />
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -20,9 +20,11 @@
 <body>
 <!-- ONE-TIME LOGIN GATE -->
   <div id="login-screen" class="screen">
-    <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+    <canvas id="fx-layer" class="fx-layer" aria-hidden="true"></canvas>
     <div id="login-card" class="login-card">
+      <div id="card-shadow-tight" class="card-shadow-tight" aria-hidden="true"></div>
       <span class="card-nail nail-left" aria-hidden="true"></span>
+      <!-- ...rest of login-card stays unchanged... -->
       <span class="card-nail nail-right" aria-hidden="true"></span>
       <div class="brand-badge">PRIVATE SPACE</div>
       <h1>chat4two</h1>
@@ -187,6 +189,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=32"></script>
+  <script type="module" src="./app.js?v=33"></script>
 </body>
 </html>
