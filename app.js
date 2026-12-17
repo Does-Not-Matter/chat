@@ -511,12 +511,12 @@ function stepLoginPhysics(ts) {
           vibe(12);
         }
         cardPhys.vy = impact > 150 ? -impact * 0.28 : 0;
-        cardPhys.vx *= 0.84;
+        cardPhys.vx *= 0.94;
         cardPhys.omega = cardPhys.omega * 0.35 + (cardPhys.vx / 4200);
       }
 
       if (Math.abs(cardPhys.vy) < 40) {
-        cardPhys.vx *= Math.pow(0.8, dt * 60);
+        cardPhys.vx *= Math.pow(0.945, dt * 60);
         const normA = normalizeAngle(cardPhys.angle);
         cardPhys.angle = normA;
 
