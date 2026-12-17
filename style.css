@@ -64,6 +64,13 @@ body {
   z-index: 40;
 }
 
+/* Skip dark overlay & chain flash while auto-logging in a saved session */
+html.has-session #login-screen,
+html.has-session #light-darkness,
+html.has-session #chain-canvas {
+  display: none !important;
+}
+
 /* Overhead Pull-Chain Light Switch */
 .light-cone {
   position: fixed;
