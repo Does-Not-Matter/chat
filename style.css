@@ -64,6 +64,72 @@ body {
   z-index: 40;
 }
 
+/* Overhead Pull-Chain Light Switch */
+.light-cone {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 68% 54% at 50% 0%, rgba(162, 176, 214, 0.14) 0%, rgba(102, 114, 152, 0.06) 45%, transparent 78%),
+    radial-gradient(circle at 50% 48%, rgba(255, 246, 224, 0.04) 0%, transparent 55%);
+  transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#login-screen.light-on .light-cone {
+  opacity: 1;
+}
+
+#login-screen:not(.light-on) .login-card {
+  pointer-events: none;
+}
+
+.light-darkness {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: radial-gradient(
+    ellipse 85% 65% at 50% 10%,
+    rgba(12, 15, 22, 0.94) 0%,
+    rgba(6, 8, 12, 0.975) 56%,
+    rgba(2, 3, 5, 0.992) 100%
+  );
+  pointer-events: auto;
+  will-change: opacity;
+}
+
+#login-screen.light-on .light-darkness {
+  pointer-events: none;
+  animation: bulbIgnite 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes bulbIgnite {
+  0% { opacity: 1; }
+  14% { opacity: 0.36; }
+  26% { opacity: 0.68; }
+  44% { opacity: 0.14; }
+  100% { opacity: 0; }
+}
+
+.chain-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 32;
+  touch-action: none;
+  pointer-events: auto;
+  will-change: transform, opacity;
+  transition: opacity 0.36s ease, transform 0.42s cubic-bezier(0.4, 0, 1, 1);
+}
+
+.chain-canvas.chain-gone {
+  opacity: 0;
+  transform: translateY(-48px);
+  pointer-events: none;
+}
+
 .login-card {
   position: relative;
   background: var(--bg-secondary);
@@ -281,6 +347,62 @@ body {
     inset 0 1px 0 rgba(164, 224, 252, 0.28);
   transition: opacity 0.22s ease;
 }
+
+/* Snowflake Theme inside Frozen Box */
+.ice-snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+.sf {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.15;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sf-bg {
+  color: rgba(118, 204, 248, 0.45);
+  opacity: 0.16;
+  stroke-width: 0.95;
+}
+
+.sf-mid {
+  color: rgba(138, 214, 252, 0.62);
+  opacity: 0.34;
+  stroke-width: 1.1;
+}
+
+.sf-soft {
+  color: rgba(146, 220, 255, 0.72);
+  opacity: 0.38;
+  stroke-width: 1.05;
+}
+
+.sf-edge {
+  color: rgba(164, 228, 255, 0.85);
+  opacity: 0.46;
+  stroke-width: 1.15;
+}
+
+.sf-hero {
+  color: rgba(182, 236, 255, 0.92);
+  opacity: 0.56;
+  stroke-width: 1.2;
+}
+
+.sf-dot {
+  fill: rgba(180, 232, 255, 0.38);
+}
+
+.pin-freeze-wrap[data-ice-stage="1"] .ice-snow { opacity: 0.9; }
+.pin-freeze-wrap[data-ice-stage="2"] .ice-snow { opacity: 0.76; }
+.pin-freeze-wrap[data-ice-stage="3"] .ice-snow { opacity: 0.58; }
 
 /* Progressive Ice Damage Stages */
 .pin-freeze-wrap[data-ice-stage="1"] .crack-l1 { opacity: 1; }
