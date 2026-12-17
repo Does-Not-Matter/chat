@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=30" />
+  <link rel="stylesheet" href="./style.css?v=31" />
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -32,24 +32,43 @@
         <button type="button" id="user-pratishtha" class="user-btn" data-user="pratishtha">Pratishtha</button>
       </div>
       <div id="pin-freeze-wrap" class="pin-freeze-wrap" data-ice-stage="0">
-        <input type="password" id="pin-input" inputmode="numeric" placeholder="••••" autocomplete="off" disabled />
+        <input
+          type="password"
+          id="pin-input"
+          inputmode="numeric"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          aria-label="Enter PIN"
+          disabled
+        />
+        <div id="pin-mask-display" class="pin-mask-display is-placeholder" aria-hidden="true">••••</div>
         <div class="ice-overlay" aria-hidden="true">
           <div class="ice-frost"></div>
-          <svg class="ice-cracks" viewBox="0 0 290 48" preserveAspectRatio="none">
-            <!-- Stage 1: Floor impact crack -->
+          <svg class="ice-cracks" viewBox="0 0 292 48" preserveAspectRatio="none">
+            <!-- Stage 1: Floor impact hairline star -->
             <g class="crack-layer crack-l1">
-              <path class="crack-shadow" d="M172 48 L162 33 L144 25 M162 33 L184 26 M162 33 L169 17" />
-              <path class="crack-edge" d="M172 48 L162 33 L144 25 M162 33 L184 26 M162 33 L169 17" />
+              <polygon class="crack-facet" points="171,39 166,33 169,21 179,31" />
+              <path class="crack-shadow" d="M176 48 L171 39 L166 33 L156 26 L149 23 M171 39 L179 31 L188 26 L195 21 M166 33 L169 21 L172 14" />
+              <path class="crack-main" d="M176 48 L171 39 L166 33 L156 26 L149 23 M171 39 L179 31 L188 26 L195 21 M166 33 L169 21 L172 14" />
+              <path class="crack-fine" d="M156 26 L146 31 L139 32 M156 26 L152 17 M179 31 L191 37 L200 39 M188 26 L193 16 M169 21 L163 14 M176 48 L184 41 M169 21 L179 31" />
             </g>
-            <!-- Stage 2: Wall hit 1 side fractures -->
+            <!-- Stage 2: Wall hit 1 side edge fractures -->
             <g class="crack-layer crack-l2">
-              <path class="crack-shadow" d="M0 17 L34 24 L69 11 M34 24 L56 39 M290 29 L252 22 L224 34 M252 22 L236 9" />
-              <path class="crack-edge" d="M0 17 L34 24 L69 11 M34 24 L56 39 M290 29 L252 22 L224 34 M252 22 L236 9" />
+              <polygon class="crack-facet" points="14,23 29,19 25,32" />
+              <polygon class="crack-facet" points="276,24 258,29 264,15" />
+              <path class="crack-shadow" d="M0 20 L14 23 L29 19 L46 13 L61 10 M14 23 L25 32 L38 38 L50 42 M292 27 L276 24 L258 29 L241 25 L226 28 M276 24 L264 15 L249 11 L237 7" />
+              <path class="crack-main" d="M0 20 L14 23 L29 19 L46 13 L61 10 M14 23 L25 32 L38 38 L50 42 M292 27 L276 24 L258 29 L241 25 L226 28 M276 24 L264 15 L249 11 L237 7" />
+              <path class="crack-fine" d="M29 19 L42 26 L56 28 M29 19 L25 32 M46 13 L53 4 M25 32 L21 43 M14 23 L9 12 M0 20 L7 29 M258 29 L251 39 L243 44 M258 29 L264 15 M276 24 L279 35 L284 41 M264 15 L268 5 M241 25 L235 17" />
             </g>
-            <!-- Stage 3: Wall hit 2 deep shatter network -->
+            <!-- Stage 3: Wall hit 2 pre-shatter crystalline web -->
             <g class="crack-layer crack-l3">
-              <path class="crack-shadow" d="M92 0 L110 20 L144 25 M69 11 L110 20 L122 48 M56 39 L88 48 M169 17 L205 13 L236 0 M205 13 L252 22 M184 26 L211 48" />
-              <path class="crack-edge" d="M92 0 L110 20 L144 25 M69 11 L110 20 L122 48 M56 39 L88 48 M169 17 L205 13 L236 0 M205 13 L252 22 M184 26 L211 48" />
+              <polygon class="crack-facet crack-facet-strong" points="113,18 129,16 149,23 156,26 146,31 139,32 118,30" />
+              <polygon class="crack-facet crack-facet-strong" points="195,21 211,16 226,28 215,39 200,39" />
+              <path class="crack-shadow" d="M61 10 L79 14 L96 8 L113 18 L129 16 L149 23 M96 8 L102 0 M113 18 L118 30 L110 40 L114 48 M195 21 L211 16 L226 28 M211 16 L223 7 L237 7 M226 28 L215 39 L207 48 M172 14 L181 5 L188 0" />
+              <path class="crack-main" d="M61 10 L79 14 L96 8 L113 18 L129 16 L149 23 M96 8 L102 0 M113 18 L118 30 L110 40 L114 48 M195 21 L211 16 L226 28 M211 16 L223 7 L237 7 M226 28 L215 39 L207 48 M172 14 L181 5 L188 0" />
+              <path class="crack-fine" d="M56 28 L76 31 L95 27 L118 30 M76 31 L69 44 L65 48 M118 30 L139 32 M149 23 L169 21 M129 16 L136 5 L143 0 M195 21 L200 39 L215 39 M211 16 L205 6 L199 0 M156 26 L163 14" />
             </g>
           </svg>
         </div>
@@ -168,6 +187,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=30"></script>
+  <script type="module" src="./app.js?v=31"></script>
 </body>
 </html>
