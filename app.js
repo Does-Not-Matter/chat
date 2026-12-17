@@ -72,6 +72,7 @@ const loginBtn = document.getElementById("login-btn");
 const loginError = document.getElementById("login-error");
 const loginCard = document.getElementById("login-card");
 const fxLayer = document.getElementById("fx-layer");
+const cardShadowEl = document.getElementById("card-shadow-tight");
 const pinFreezeWrap = document.getElementById("pin-freeze-wrap");
 const pinMaskDisplay = document.getElementById("pin-mask-display");
 const nailLeftEl = loginCard.querySelector(".nail-left");
@@ -202,6 +203,10 @@ let loginUnlocked = false;
 let loginPhysicsActive = false;
 let loginRafId = null;
 let lastFrameTs = 0;
+let lastShadowOpacity = -1;
+let fxCtx = null;
+let fxCanvasW = 0;
+let fxCanvasH = 0;
 
 const cardPhys = {
   state: "intact", // intact | hanging | falling | floor | dragging | airborne
@@ -217,7 +222,9 @@ const cardPhys = {
   nailY: 0,
   rx: 0,
   ry: 0,
-  fallStartY: 0,
+  pinOffsetY: 0,
+  pinW: 260,
+  pinH: 48,
   floorHitOnce: false,
   targetRestAngle: 0.1,
   restAnglePicked: false,
@@ -245,12 +252,37 @@ function getViewport() {
   };
 }
 
+function resizeFxCanvas() {
+  if (!fxLayer || typeof fxLayer.getContext !== "function") return;
+  const { vw, vh } = getViewport();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  fxCanvasW = vw;
+  fxCanvasH = vh;
+  fxLayer.width = Math.round(vw * dpr);
+  fxLayer.height = Math.round(vh * dpr);
+  fxCtx = fxLayer.getContext("2d");
+  fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
 function getHalfExtents(angleRad) {
   const c = Math.abs(Math.cos(angleRad));
   const s = Math.abs(Math.sin(angleRad));
   return {
     hw: (cardPhys.w * c + cardPhys.h * s) * 0.5,
     hh: (cardPhys.w * s + cardPhys.h * c) * 0.5
+  };
+}
+
+// Keeps horizontal/vertical travel space open on narrow or short mobile screens
+function getColHalfExtents(angleRad, vw, vh) {
+  const { hw, hh } = getHalfExtents(angleRad);
+  const maxColHW = Math.max(cardPhys.w * 0.5, vw * 0.5 - 24);
+  const maxColHH = Math.max(cardPhys.h * 0.5, vh * 0.5 - 24);
+  return {
+    hw,
+    hh,
+    colHW: Math.min(hw, maxColHW),
+    colHH: Math.min(hh, maxColHH)
   };
 }
 
@@ -262,29 +294,28 @@ function applyCardTransformAndShadow() {
   if (!cardPhys.w) return;
   loginCard.style.transform = `translate3d(${cardPhys.cx - cardPhys.w / 2}px, ${cardPhys.cy - cardPhys.h / 2}px, 0) rotate(${cardPhys.angle}rad)`;
 
+  if (!cardShadowEl) return;
   const { vh } = getViewport();
   const { hh } = getHalfExtents(cardPhys.angle);
   const gap = Math.max(0, (vh - hh) - cardPhys.cy);
   const maxGap = Math.max(120, vh * 0.35);
-  const proximity = 1 - Math.min(gap / maxGap, 1); // 0 high up -> 1 resting on floor
+  const proximity = 1 - Math.min(gap / maxGap, 1);
 
-  const offsetY = 22 - 17 * proximity;
-  const blur = 44 - 30 * proximity;
-  const spread = -2 * proximity;
-  const alpha = 0.34 + 0.4 * proximity;
-  loginCard.style.boxShadow = `0 ${offsetY.toFixed(1)}px ${blur.toFixed(1)}px ${spread.toFixed(1)}px rgba(0, 0, 0, ${alpha.toFixed(2)})`;
+  if (Math.abs(proximity - lastShadowOpacity) >= 0.01) {
+    lastShadowOpacity = proximity;
+    cardShadowEl.style.opacity = proximity.toFixed(2);
+  }
 }
 
-function spawnParticle(cls, x, y, vx, vy, size, maxLife, rotSpeed) {
-  const el = document.createElement("div");
-  el.className = cls;
-  if (size) {
-    el.style.width = `${size}px`;
-    el.style.height = `${size * (0.7 + Math.random() * 0.55)}px`;
-  }
-  fxLayer.appendChild(el);
+function spawnParticle(kind, x, y, vx, vy, size, maxLife, rotSpeed) {
   fxParticles.push({
-    el, x, y, vx, vy,
+    kind,
+    x,
+    y,
+    vx,
+    vy,
+    size,
+    sizeY: size * (0.7 + Math.random() * 0.55),
     rot: Math.random() * Math.PI * 2,
     rotSpeed,
     life: 0,
@@ -294,14 +325,22 @@ function spawnParticle(cls, x, y, vx, vy, size, maxLife, rotSpeed) {
 }
 
 function burstIceShards(count, spreadX = 240, baseUp = 260, sizeMin = 5, sizeMax = 11) {
-  const rect = pinFreezeWrap.getBoundingClientRect();
+  const c = Math.cos(cardPhys.angle);
+  const s = Math.sin(cardPhys.angle);
+  const baseCX = cardPhys.cx - cardPhys.pinOffsetY * s;
+  const baseCY = cardPhys.cy + cardPhys.pinOffsetY * c;
+  const halfPinW = cardPhys.pinW * 0.5;
+  const halfPinH = cardPhys.pinH * 0.5;
+
   for (let i = 0; i < count; i++) {
-    const x = rect.left + Math.random() * rect.width;
-    const y = rect.top + Math.random() * rect.height;
+    const lx = (Math.random() - 0.5) * 2 * halfPinW;
+    const ly = (Math.random() - 0.5) * 2 * halfPinH;
+    const x = baseCX + lx * c - ly * s;
+    const y = baseCY + lx * s + ly * c;
     const vx = (Math.random() - 0.5) * spreadX * 2;
     const vy = -Math.random() * baseUp - 55;
     const size = sizeMin + Math.random() * (sizeMax - sizeMin);
-    spawnParticle("fx-shard", x, y, vx, vy, size, 0.75 + Math.random() * 0.45, (Math.random() - 0.5) * 14);
+    spawnParticle("shard", x, y, vx, vy, size, 0.72 + Math.random() * 0.4, (Math.random() - 0.5) * 14);
   }
 }
 
@@ -311,8 +350,9 @@ function setIceStage(nextStage) {
   pinFreezeWrap.dataset.iceStage = String(nextStage);
 
   pinFreezeWrap.classList.remove("ice-hit");
-  void pinFreezeWrap.offsetWidth;
-  pinFreezeWrap.classList.add("ice-hit");
+  requestAnimationFrame(() => {
+    pinFreezeWrap.classList.add("ice-hit");
+  });
 
   if (nextStage === 1) {
     burstIceShards(5, 110, 150, 4, 7);
@@ -321,17 +361,18 @@ function setIceStage(nextStage) {
   } else if (nextStage === 3) {
     burstIceShards(12, 210, 240, 6, 10);
   } else if (nextStage >= 4) {
-    burstIceShards(22, 320, 360, 6, 13);
+    burstIceShards(20, 310, 340, 6, 12);
     loginUnlocked = true;
     pinInput.disabled = false;
     loginBtn.disabled = false;
     pinFreezeWrap.classList.add("unlocked");
-    vibe([26, 22, 42]);
+    vibe([24, 20, 38]);
   }
 }
 
 function lockCardIntoFixedCoords() {
   const rect = loginCard.getBoundingClientRect();
+  const pinRect = pinFreezeWrap.getBoundingClientRect();
   cardPhys.w = rect.width;
   cardPhys.h = rect.height;
   cardPhys.cx = rect.left + rect.width / 2;
@@ -340,6 +381,9 @@ function lockCardIntoFixedCoords() {
   cardPhys.nailY = rect.top + 18;
   cardPhys.rx = 18 - rect.width / 2;
   cardPhys.ry = 18 - rect.height / 2;
+  cardPhys.pinOffsetY = (pinRect.top + pinRect.height / 2) - cardPhys.cy;
+  cardPhys.pinW = pinRect.width;
+  cardPhys.pinH = pinRect.height;
 
   loginCard.style.position = "fixed";
   loginCard.style.left = "0px";
@@ -361,26 +405,25 @@ function registerWallHit(side, impactSpeed) {
     cardPhys.wallHits += 1;
     const nextStage = Math.min(4, 1 + cardPhys.wallHits);
     if (nextStage < 4) {
-      vibe(nextStage === 2 ? 22 : 26);
+      vibe(nextStage === 2 ? 20 : 24);
     }
     setIceStage(nextStage);
   } else if (impactSpeed > 180) {
     vibe(12);
   }
 
-  // Brief frost puff along the impact wall
   const { vw } = getViewport();
   const wallX = side === "left" ? 6 : vw - 6;
   const dir = side === "left" ? 1 : -1;
   for (let i = 0; i < 4; i++) {
     spawnParticle(
-      "fx-shard",
+      "shard",
       wallX,
       cardPhys.cy + (Math.random() - 0.5) * 90,
       dir * (60 + Math.random() * 140),
       -80 - Math.random() * 140,
       4 + Math.random() * 4,
-      0.45 + Math.random() * 0.25,
+      0.42 + Math.random() * 0.24,
       (Math.random() - 0.5) * 12
     );
   }
@@ -398,27 +441,52 @@ function stepLoginPhysics(ts) {
   const GRAVITY = 1900;
   let keepRunning = false;
 
-  // Step ice shard & nail particles
-  for (let i = fxParticles.length - 1; i >= 0; i--) {
-    const p = fxParticles[i];
-    p.life += dt;
-    if (p.life >= p.maxLife) {
-      p.el.remove();
-      fxParticles.splice(i, 1);
-      continue;
+  // Draw canvas shards & snapped nails (zero DOM thrashing)
+  if (fxCtx && fxParticles.length > 0) {
+    fxCtx.clearRect(0, 0, fxCanvasW, fxCanvasH);
+    for (let i = fxParticles.length - 1; i >= 0; i--) {
+      const p = fxParticles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        fxParticles.splice(i, 1);
+        continue;
+      }
+      p.vy += 1250 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.rotSpeed * dt;
+      const alpha = 1 - Math.pow(p.life / p.maxLife, 1.8);
+
+      fxCtx.save();
+      fxCtx.translate(p.x, p.y);
+      fxCtx.rotate(p.rot);
+      if (p.kind === "nail") {
+        fxCtx.fillStyle = `rgba(130, 136, 148, ${alpha.toFixed(2)})`;
+        fxCtx.beginPath();
+        fxCtx.arc(0, 0, 3.5, 0, Math.PI * 2);
+        fxCtx.fill();
+      } else {
+        const w = p.size;
+        const h = p.sizeY;
+        fxCtx.fillStyle = `rgba(128, 210, 250, ${(alpha * 0.78).toFixed(2)})`;
+        fxCtx.strokeStyle = `rgba(210, 244, 255, ${(alpha * 0.65).toFixed(2)})`;
+        fxCtx.lineWidth = 0.8;
+        fxCtx.beginPath();
+        fxCtx.moveTo(0, -h * 0.55);
+        fxCtx.lineTo(w * 0.55, -h * 0.12);
+        fxCtx.lineTo(w * 0.22, h * 0.52);
+        fxCtx.lineTo(-w * 0.45, h * 0.34);
+        fxCtx.closePath();
+        fxCtx.fill();
+        fxCtx.stroke();
+      }
+      fxCtx.restore();
+      keepRunning = true;
     }
-    p.vy += 1250 * dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.rot += p.rotSpeed * dt;
-    const opacity = 1 - Math.pow(p.life / p.maxLife, 1.8);
-    p.el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) rotate(${p.rot}rad)`;
-    p.el.style.opacity = opacity.toFixed(2);
-    keepRunning = true;
   }
 
   if (cardPhys.state === "hanging") {
-    const TARGET_ANGLE = 0.27; // ~15.5 deg crooked picture-frame hang
+    const TARGET_ANGLE = 0.27;
     const alpha = -36 * (cardPhys.angle - TARGET_ANGLE) - 4.0 * cardPhys.omega;
     cardPhys.omega += alpha * dt;
     cardPhys.angle += cardPhys.omega * dt;
@@ -440,9 +508,8 @@ function stepLoginPhysics(ts) {
     cardPhys.vx *= Math.pow(0.99, dt * 60);
     cardPhys.omega *= Math.pow(0.955, dt * 60);
 
-    // Subtle bottom-heavy pull while airborne so it doesn't flip or roll excessively
-    const preFloor = getHalfExtents(cardPhys.angle);
-    if (cardPhys.cy < vh - preFloor.hh - 4) {
+    const preFloor = getColHalfExtents(cardPhys.angle, vw, vh);
+    if (cardPhys.cy < vh - preFloor.colHH - 4) {
       const airNormA = normalizeAngle(cardPhys.angle);
       cardPhys.angle = airNormA;
       cardPhys.omega += (-6.5 * airNormA - 2.6 * cardPhys.omega) * dt;
@@ -452,7 +519,6 @@ function stepLoginPhysics(ts) {
     cardPhys.cy += cardPhys.vy * dt;
     cardPhys.angle += cardPhys.omega * dt;
 
-    // Soft tilt ceiling (~31.5 deg) so impacts never spin it upside down
     const MAX_TILT = 0.55;
     if (cardPhys.angle > MAX_TILT) {
       cardPhys.angle = MAX_TILT;
@@ -462,34 +528,34 @@ function stepLoginPhysics(ts) {
       if (cardPhys.omega < 0) cardPhys.omega *= -0.25;
     }
 
-    const { hw, hh } = getHalfExtents(cardPhys.angle);
+    const { colHW, colHH } = getColHalfExtents(cardPhys.angle, vw, vh);
 
-    // Side wall collisions with damped recoil tilt
-    if (cardPhys.cx <= hw) {
-      cardPhys.cx = hw;
+    // Side wall collisions
+    if (cardPhys.cx <= colHW) {
+      cardPhys.cx = colHW;
       if (cardPhys.vx < 0) {
         const impact = Math.abs(cardPhys.vx);
         cardPhys.vx = impact * 0.52;
         cardPhys.omega = Math.max(-2.6, Math.min(2.6, cardPhys.omega * 0.4 + Math.min(1.3, impact / 850)));
-        if (cardPhys.state === "airborne" && impact >= 110) {
+        if (cardPhys.state === "airborne" && impact >= 95) {
           registerWallHit("left", impact);
         }
       }
-    } else if (cardPhys.cx >= vw - hw) {
-      cardPhys.cx = vw - hw;
+    } else if (cardPhys.cx >= vw - colHW) {
+      cardPhys.cx = vw - colHW;
       if (cardPhys.vx > 0) {
         const impact = Math.abs(cardPhys.vx);
         cardPhys.vx = -impact * 0.52;
         cardPhys.omega = Math.max(-2.6, Math.min(2.6, cardPhys.omega * 0.4 - Math.min(1.3, impact / 850)));
-        if (cardPhys.state === "airborne" && impact >= 110) {
+        if (cardPhys.state === "airborne" && impact >= 95) {
           registerWallHit("right", impact);
         }
       }
     }
 
     // Ceiling clamp
-    if (cardPhys.cy <= hh) {
-      cardPhys.cy = hh;
+    if (cardPhys.cy <= colHH) {
+      cardPhys.cy = colHH;
       if (cardPhys.vy < 0) {
         cardPhys.vy = -cardPhys.vy * 0.35;
         cardPhys.vx *= 0.88;
@@ -497,15 +563,15 @@ function stepLoginPhysics(ts) {
       }
     }
 
-    // Floor collision with critically damped settle into natural tilt
-    const floorY = vh - hh;
+    // Floor collision with smooth glide and damped tilt settle
+    const floorY = vh - colHH;
     if (cardPhys.cy >= floorY) {
       cardPhys.cy = floorY;
       if (cardPhys.vy > 0) {
         const impact = cardPhys.vy;
         if (cardPhys.state === "falling" && !cardPhys.floorHitOnce && impact > 160) {
           cardPhys.floorHitOnce = true;
-          vibe(28);
+          vibe(26);
           setIceStage(1);
         } else if (impact > 280) {
           vibe(12);
@@ -533,16 +599,15 @@ function stepLoginPhysics(ts) {
       }
     }
 
-    // Re-clamp bottom/side after spin nudge
-    const post = getHalfExtents(cardPhys.angle);
-    if (cardPhys.cy > vh - post.hh) cardPhys.cy = vh - post.hh;
-    if (cardPhys.cx < post.hw) cardPhys.cx = post.hw;
-    if (cardPhys.cx > vw - post.hw) cardPhys.cx = vw - post.hw;
+    const post = getColHalfExtents(cardPhys.angle, vw, vh);
+    if (cardPhys.cy > vh - post.colHH) cardPhys.cy = vh - post.colHH;
+    if (cardPhys.cx < post.colHW) cardPhys.cx = post.colHW;
+    if (cardPhys.cx > vw - post.colHW) cardPhys.cx = vw - post.colHW;
 
     applyCardTransformAndShadow();
 
     const settled =
-      cardPhys.cy >= vh - post.hh - 1.5 &&
+      cardPhys.cy >= vh - post.colHH - 1.5 &&
       Math.abs(cardPhys.vx) < 8 &&
       Math.abs(cardPhys.vy) < 12 &&
       Math.abs(cardPhys.omega) < 0.04 &&
@@ -553,13 +618,14 @@ function stepLoginPhysics(ts) {
       cardPhys.vy = 0;
       cardPhys.omega = 0;
       cardPhys.angle = cardPhys.targetRestAngle;
-      cardPhys.cy = vh - getHalfExtents(cardPhys.angle).hh;
+      cardPhys.cy = vh - getColHalfExtents(cardPhys.angle, vw, vh).colHH;
       cardPhys.state = "floor";
       applyCardTransformAndShadow();
     } else {
       keepRunning = true;
     }
   } else if (cardPhys.state === "dragging") {
+    applyCardTransformAndShadow();
     keepRunning = true;
   }
 
@@ -579,21 +645,23 @@ function ensureLoginLoop() {
 }
 
 function handleLoginViewportResize() {
+  resizeFxCanvas();
   if (!loginPhysicsActive || cardPhys.state === "intact" || !cardPhys.w) return;
   const { vw, vh } = getViewport();
-  const { hw, hh } = getHalfExtents(cardPhys.angle);
-  if (cardPhys.cx < hw) cardPhys.cx = hw;
-  if (cardPhys.cx > vw - hw) cardPhys.cx = vw - hw;
-  if (cardPhys.cy > vh - hh) cardPhys.cy = vh - hh;
-  if (cardPhys.cy < hh) cardPhys.cy = hh;
+  const { colHW, colHH } = getColHalfExtents(cardPhys.angle, vw, vh);
+  if (cardPhys.cx < colHW) cardPhys.cx = colHW;
+  if (cardPhys.cx > vw - colHW) cardPhys.cx = vw - colHW;
+  if (cardPhys.cy > vh - colHH) cardPhys.cy = vh - colHH;
+  if (cardPhys.cy < colHH) cardPhys.cy = colHH;
   if (cardPhys.state === "floor") {
-    cardPhys.cy = vh - hh;
+    cardPhys.cy = vh - colHH;
   }
   applyCardTransformAndShadow();
 }
 
 function setupLoginPhysics() {
   loginPhysicsActive = true;
+  resizeFxCanvas();
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", handleLoginViewportResize);
   } else {
@@ -605,11 +673,10 @@ function setupLoginPhysics() {
     if (e.target.closest(".user-btn")) return;
     if (loginUnlocked && e.target.closest("#pin-input, #login-btn")) return;
 
-    // Tap 1: Snap top-right corner nail and swing crookedly
     if (cardPhys.state === "intact") {
       lockCardIntoFixedCoords();
       nailRightEl.classList.add("snapped");
-      spawnParticle("fx-nail", cardPhys.cx + cardPhys.w / 2 - 18, cardPhys.cy - cardPhys.h / 2 + 18, 95, -180, 0, 0.75, 9);
+      spawnParticle("nail", cardPhys.cx + cardPhys.w / 2 - 18, cardPhys.cy - cardPhys.h / 2 + 18, 95, -180, 7, 0.75, 9);
       cardPhys.state = "hanging";
       cardPhys.omega = 2.6;
       vibe(16);
@@ -617,12 +684,10 @@ function setupLoginPhysics() {
       return;
     }
 
-    // Tap 2: Snap remaining top-left nail and drop to floor
     if (cardPhys.state === "hanging") {
       nailLeftEl.classList.add("snapped");
-      spawnParticle("fx-nail", cardPhys.nailX, cardPhys.nailY, -90, -160, 0, 0.75, -8);
+      spawnParticle("nail", cardPhys.nailX, cardPhys.nailY, -90, -160, 7, 0.75, -8);
       cardPhys.state = "falling";
-      cardPhys.fallStartY = cardPhys.cy;
       cardPhys.restAnglePicked = false;
       cardPhys.vx = -cardPhys.omega * (cardPhys.cy - cardPhys.nailY) * 0.16;
       cardPhys.vy = 55;
@@ -632,7 +697,6 @@ function setupLoginPhysics() {
       return;
     }
 
-    // Grab & drag once on floor (or after first floor impact)
     if (cardPhys.state === "floor" || cardPhys.state === "airborne" || (cardPhys.state === "falling" && cardPhys.floorHitOnce)) {
       cardPhys.activePointerId = e.pointerId;
       cardPhys.grabDX = e.clientX - cardPhys.cx;
@@ -650,16 +714,15 @@ function setupLoginPhysics() {
   loginCard.addEventListener("pointermove", (e) => {
     if (cardPhys.state !== "dragging" || e.pointerId !== cardPhys.activePointerId) return;
     const { vw, vh } = getViewport();
-    const { hw, hh } = getHalfExtents(cardPhys.angle);
+    const { colHW, colHH } = getColHalfExtents(cardPhys.angle, vw, vh);
 
-    const nextCx = Math.max(hw - 10, Math.min(vw - hw + 10, e.clientX - cardPhys.grabDX));
-    const nextCy = Math.max(hh - 10, Math.min(vh - hh + 8, e.clientY - cardPhys.grabDY));
+    const nextCx = Math.max(colHW - 6, Math.min(vw - colHW + 6, e.clientX - cardPhys.grabDX));
+    const nextCy = Math.max(colHH - 6, Math.min(vh - colHH + 6, e.clientY - cardPhys.grabDY));
     const moveDx = nextCx - cardPhys.cx;
 
     cardPhys.cx = nextCx;
     cardPhys.cy = nextCy;
     cardPhys.angle = Math.max(-0.28, Math.min(0.28, normalizeAngle(cardPhys.angle + moveDx * 0.0011)));
-    applyCardTransformAndShadow();
 
     const now = performance.now();
     cardPhys.pointerHistory.push({ x: e.clientX, y: e.clientY, t: now });
@@ -704,8 +767,10 @@ function stopLoginPhysics() {
     cancelAnimationFrame(loginRafId);
     loginRafId = null;
   }
-  fxParticles.forEach((p) => p.el.remove());
   fxParticles.length = 0;
+  if (fxCtx) {
+    fxCtx.clearRect(0, 0, fxCanvasW, fxCanvasH);
+  }
 }
 
 setupLoginPhysics();
