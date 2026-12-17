@@ -796,9 +796,9 @@ let chainHiding = false;
 let chainFadeTimer = null;
 
 const CHAIN_NODES = 14;
-const BASE_SOCKET_Y = 14;
-const MAX_PULL = 72;
-const CLICK_THRESHOLD = 46;
+const BASE_SOCKET_Y = 9;
+const MAX_PULL = 86;
+const CLICK_THRESHOLD = 56;
 
 const chainState = {
   anchorX: 0,
@@ -806,6 +806,8 @@ const chainState = {
   segLen: 14,
   housingPull: 0,
   housingVel: 0,
+  pullArmed: false,
+  releasePull: 0,
   nodes: [],
   dragging: false,
   pointerId: null,
@@ -847,13 +849,14 @@ function initChainGeometry() {
     }
   } else {
     chainState.nodes[0].x = chainState.anchorX;
-    chainState.nodes[0].y = BASE_SOCKET_Y + chainState.housingPull;
+    chainState.nodes[0].y = BASE_SOCKET_Y;
   }
 }
 
-function traceStringPath(ctx, nodes) {
+function traceStringPath(ctx, anchorX, nodes) {
   ctx.beginPath();
-  ctx.moveTo(nodes[0].x, nodes[0].y);
+  ctx.moveTo(anchorX, 5);
+  ctx.lineTo(nodes[0].x, nodes[0].y);
   for (let i = 1; i < nodes.length - 1; i++) {
     const mx = (nodes[i].x + nodes[i + 1].x) * 0.5;
     const my = (nodes[i].y + nodes[i + 1].y) * 0.5;
@@ -864,19 +867,17 @@ function traceStringPath(ctx, nodes) {
 }
 
 function findGrabNode(x, y) {
-  // Generous hit zone directly over the hanging bulb itself
   const fob = chainState.nodes[CHAIN_NODES - 1];
   const prev = chainState.nodes[CHAIN_NODES - 2];
   const dx = fob.x - prev.x;
   const dy = fob.y - prev.y;
   const len = Math.hypot(dx, dy) || 1;
-  const bulbCX = fob.x + (dx / len) * 18;
-  const bulbCY = fob.y + (dy / len) * 18;
-  if (Math.hypot(x - bulbCX, y - bulbCY) <= 44) {
+  const fobCX = fob.x + (dx / len) * 12;
+  const fobCY = fob.y + (dy / len) * 12;
+  if (Math.hypot(x - fobCX, y - fobCY) <= 46) {
     return CHAIN_NODES - 1;
   }
 
-  // Also allow grabbing along the lower half of the string
   let bestIdx = -1;
   let bestDist = 36;
   for (let i = CHAIN_NODES - 1; i >= 6; i--) {
@@ -907,9 +908,13 @@ function hideAndDisposeChain() {
 function turnLightOn() {
   if (lightActivated) return;
   lightActivated = true;
-  vibe([24, 16, 12]);
+  vibe([22, 14, 10]);
   loginScreen.classList.add("light-on");
-  // Wait for user to release the string before retracting/hiding
+
+  if (chainFadeTimer) clearTimeout(chainFadeTimer);
+  chainFadeTimer = setTimeout(() => {
+    hideAndDisposeChain();
+  }, 220);
 }
 
 function stepLightChain(ts) {
@@ -924,64 +929,73 @@ function stepLightChain(ts) {
 
   const { nodes, anchorX, segLen } = chainState;
 
-  // Keep tracking user's hold even after light turns on; only spring back after release
+  // Pay more string out of the ceiling when pulled down; retract smoothly once released
   if (chainState.dragging && chainState.grabIdx >= 0) {
     const restDist = chainState.grabIdx * segLen;
-    const verticalExcess = (chainState.ptrY - BASE_SOCKET_Y) - restDist;
-    const targetPull = verticalExcess > 0 ? Math.min(MAX_PULL, verticalExcess * 0.78) : 0;
+    const dx = chainState.ptrX - anchorX;
+    const dy = chainState.ptrY - BASE_SOCKET_Y;
+    const radialExcess = Math.hypot(dx, Math.max(0, dy)) - restDist;
+    const targetPull = radialExcess > 0 ? Math.min(MAX_PULL, radialExcess * 0.85) : 0;
     chainState.housingPull += (targetPull - chainState.housingPull) * Math.min(1, dt * 20);
     chainState.housingVel = 0;
 
-    if (!lightActivated && chainState.housingPull >= CLICK_THRESHOLD) {
-      chainState.housingPull = Math.min(MAX_PULL, chainState.housingPull + 4);
-      turnLightOn();
+    if (!chainState.pullArmed && chainState.housingPull >= CLICK_THRESHOLD) {
+      chainState.pullArmed = true;
+      vibe(18);
     }
   } else {
-    const springAcc = -260 * chainState.housingPull - 22 * chainState.housingVel;
+    const springAcc = -190 * chainState.housingPull - 25 * chainState.housingVel;
     chainState.housingVel += springAcc * dt;
     chainState.housingPull += chainState.housingVel * dt;
     if (chainState.housingPull < 0) {
       chainState.housingPull = 0;
-      chainState.housingVel *= -0.2;
+      chainState.housingVel *= -0.15;
+    }
+
+    // Illuminate only once the cord has retracted roughly halfway back in
+    if (
+      chainState.pullArmed &&
+      !lightActivated &&
+      chainState.housingPull <= Math.max(6, chainState.releasePull * 0.48)
+    ) {
+      turnLightOn();
     }
   }
 
-  const topY = BASE_SOCKET_Y + chainState.housingPull;
-
-  // Verlet integration with gravity & gentle air damping
+  // Verlet integration with gravity & clamped velocity for smooth retraction
   const gravityStep = 1850 * dt * dt;
   for (let i = 1; i < CHAIN_NODES; i++) {
     if (chainState.dragging && i === chainState.grabIdx) continue;
     const n = nodes[i];
-    const vx = (n.x - n.px) * 0.988;
-    const vy = (n.y - n.py) * 0.988;
+    const vx = Math.max(-18, Math.min(18, (n.x - n.px) * 0.986));
+    const vy = Math.max(-18, Math.min(18, (n.y - n.py) * 0.986));
     n.px = n.x;
     n.py = n.y;
     n.x += vx;
     n.y += vy + gravityStep;
   }
 
-  // Constrain grabbed node within reach from current socket position
+  // Constrain grabbed node within current extended cord length from fixed ceiling hole
   let pinnedX = 0;
   let pinnedY = 0;
   if (chainState.dragging && chainState.grabIdx >= 0) {
-    const maxReach = chainState.grabIdx * segLen;
+    const maxReach = chainState.grabIdx * segLen + chainState.housingPull;
     const dx = chainState.ptrX - anchorX;
-    const dy = chainState.ptrY - topY;
+    const dy = chainState.ptrY - BASE_SOCKET_Y;
     const d = Math.hypot(dx, dy);
     if (d > maxReach && d > 0) {
       pinnedX = anchorX + (dx / d) * maxReach;
-      pinnedY = topY + (dy / d) * maxReach;
+      pinnedY = BASE_SOCKET_Y + (dy / d) * maxReach;
     } else {
       pinnedX = chainState.ptrX;
-      pinnedY = Math.max(topY + 4, chainState.ptrY);
+      pinnedY = Math.max(BASE_SOCKET_Y + 6, chainState.ptrY);
     }
   }
 
-  // Inextensible cord constraint solver
+  // Extra string feeds directly out of segment 0 -> 1 inside the fixture (no steel bar)
   for (let iter = 0; iter < 10; iter++) {
     nodes[0].x = anchorX;
-    nodes[0].y = topY;
+    nodes[0].y = BASE_SOCKET_Y;
     if (chainState.dragging && chainState.grabIdx >= 0) {
       nodes[chainState.grabIdx].x = pinnedX;
       nodes[chainState.grabIdx].y = pinnedY;
@@ -990,10 +1004,11 @@ function stepLightChain(ts) {
     for (let i = 0; i < CHAIN_NODES - 1; i++) {
       const a = nodes[i];
       const b = nodes[i + 1];
+      const targetLen = i === 0 ? segLen + chainState.housingPull : segLen;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.hypot(dx, dy) || 0.0001;
-      const diff = (dist - segLen) / dist;
+      const diff = (dist - targetLen) / dist;
 
       const aPinned = i === 0 || (chainState.dragging && i === chainState.grabIdx);
       const bPinned = chainState.dragging && i + 1 === chainState.grabIdx;
@@ -1019,18 +1034,46 @@ function stepLightChain(ts) {
   const prev = nodes[CHAIN_NODES - 2];
   const fobAngle = Math.atan2(fob.y - prev.y, fob.x - prev.x) - Math.PI / 2;
 
-  const pullPct = Math.min(1, chainState.housingPull / CLICK_THRESHOLD);
-  const heat = lightActivated ? 1 : pullPct * 0.72;
-
-  // Sliding internal switch rod
-  chainCtx.strokeStyle = "rgba(155, 162, 176, 0.72)";
-  chainCtx.lineWidth = 2.4;
+  // Ambient rim halo around the teardrop fob
+  const basePulse = 0.22 + 0.08 * Math.sin(chainState.glowPhase * 2.2);
+  const haloAlpha = chainState.pullArmed || lightActivated ? 0.42 : basePulse;
+  const halo = chainCtx.createRadialGradient(fob.x, fob.y + 8, 2, fob.x, fob.y + 8, 38);
+  halo.addColorStop(0, `rgba(232, 212, 170, ${haloAlpha.toFixed(3)})`);
+  halo.addColorStop(1, "rgba(232, 212, 170, 0)");
+  chainCtx.fillStyle = halo;
   chainCtx.beginPath();
-  chainCtx.moveTo(anchorX, 4);
-  chainCtx.lineTo(anchorX, topY);
+  chainCtx.arc(fob.x, fob.y + 8, 38, 0, Math.PI * 2);
+  chainCtx.fill();
+
+  // Whitish/lightish braided pull string emerging straight from the ceiling plate
+  chainCtx.lineCap = "round";
+  chainCtx.lineJoin = "round";
+
+  chainCtx.strokeStyle = "rgba(8, 10, 14, 0.65)";
+  chainCtx.lineWidth = 3.0;
+  traceStringPath(chainCtx, anchorX, nodes);
   chainCtx.stroke();
 
-  // Ceiling housing plate & cord eyelet
+  chainCtx.strokeStyle = "#e8eaef";
+  chainCtx.lineWidth = 1.9;
+  traceStringPath(chainCtx, anchorX, nodes);
+  chainCtx.stroke();
+
+  chainCtx.save();
+  chainCtx.setLineDash([2.0, 3.2]);
+  chainCtx.strokeStyle = "rgba(110, 118, 132, 0.36)";
+  chainCtx.lineWidth = 1.6;
+  traceStringPath(chainCtx, anchorX, nodes);
+  chainCtx.stroke();
+
+  chainCtx.lineDashOffset = 2.6;
+  chainCtx.strokeStyle = "rgba(255, 255, 255, 0.48)";
+  chainCtx.lineWidth = 0.7;
+  traceStringPath(chainCtx, anchorX, nodes);
+  chainCtx.stroke();
+  chainCtx.restore();
+
+  // Fixed ceiling housing plate drawn over the string entry hole
   const capGrad = chainCtx.createLinearGradient(anchorX - 18, 0, anchorX + 18, 0);
   capGrad.addColorStop(0, "#2f333c");
   capGrad.addColorStop(0.5, "#6b7280");
@@ -1040,142 +1083,47 @@ function stepLightChain(ts) {
   chainCtx.roundRect(anchorX - 18, -2, 36, 12, [0, 0, 8, 8]);
   chainCtx.fill();
 
-  chainCtx.fillStyle = "#8a92a2";
+  chainCtx.fillStyle = "#181a1f";
   chainCtx.beginPath();
-  chainCtx.arc(anchorX, topY, 3.6, 0, Math.PI * 2);
+  chainCtx.ellipse(anchorX, 9.6, 3.6, 1.4, 0, 0, Math.PI * 2);
   chainCtx.fill();
 
-  // Smooth woven pull-string (no beads)
-  chainCtx.lineCap = "round";
-  chainCtx.lineJoin = "round";
-
-  // Subtle dark depth backing
-  chainCtx.strokeStyle = "rgba(10, 12, 16, 0.72)";
-  chainCtx.lineWidth = 2.9;
-  traceStringPath(chainCtx, nodes);
-  chainCtx.stroke();
-
-  // Base cotton/braided cord color
-  chainCtx.strokeStyle = "#9c968b";
-  chainCtx.lineWidth = 1.95;
-  traceStringPath(chainCtx, nodes);
-  chainCtx.stroke();
-
-  // Soft diagonal weave texture
-  chainCtx.save();
-  chainCtx.setLineDash([2.2, 3.4]);
-  chainCtx.strokeStyle = "rgba(48, 44, 38, 0.42)";
-  chainCtx.lineWidth = 1.85;
-  traceStringPath(chainCtx, nodes);
-  chainCtx.stroke();
-
-  chainCtx.lineDashOffset = 2.7;
-  chainCtx.strokeStyle = "rgba(232, 226, 214, 0.28)";
-  chainCtx.lineWidth = 0.75;
-  traceStringPath(chainCtx, nodes);
-  chainCtx.stroke();
-  chainCtx.restore();
-
-  // Small knot where string ties onto socket eyelet
-  chainCtx.fillStyle = "#b0a99d";
-  chainCtx.beginPath();
-  chainCtx.arc(anchorX, topY + 2.4, 2.1, 0, Math.PI * 2);
-  chainCtx.fill();
-
-  // Hanging Lightbulb Pull Design
+  // Weighted brass/silver teardrop pull fob
   chainCtx.save();
   chainCtx.translate(fob.x, fob.y);
   chainCtx.rotate(fobAngle);
 
-  // Ambient glow halo behind glass (pulses softly when idle, brightens as you pull)
-  const idlePulse = 0.16 + 0.05 * Math.sin(chainState.glowPhase * 2.2);
-  const haloAlpha = lightActivated ? 0.52 : idlePulse + heat * 0.26;
-  const haloRadius = lightActivated ? 56 : 38 + heat * 12;
-  const halo = chainCtx.createRadialGradient(0, 20.5, 2, 0, 20.5, haloRadius);
-  halo.addColorStop(0, `rgba(255, 232, 168, ${haloAlpha.toFixed(3)})`);
-  halo.addColorStop(0.45, `rgba(244, 198, 108, ${(haloAlpha * 0.34).toFixed(3)})`);
-  halo.addColorStop(1, "rgba(244, 198, 108, 0)");
-  chainCtx.fillStyle = halo;
-  chainCtx.beginPath();
-  chainCtx.arc(0, 20.5, haloRadius, 0, Math.PI * 2);
-  chainCtx.fill();
+  const fobGrad = chainCtx.createRadialGradient(-3.2, 7, 1, 0, 10, 13);
+  fobGrad.addColorStop(0, "#f5ecd4");
+  fobGrad.addColorStop(0.45, "#bfa77c");
+  fobGrad.addColorStop(1, "#4c4130");
 
-  // Cord-grip collar attaching string to screw base
-  chainCtx.fillStyle = "#525864";
+  chainCtx.fillStyle = fobGrad;
   chainCtx.beginPath();
-  chainCtx.roundRect(-2.7, -1.2, 5.4, 4, 1.5);
-  chainCtx.fill();
-
-  // Threaded metallic Edison screw cap
-  const baseGrad = chainCtx.createLinearGradient(-5.2, 0, 5.2, 0);
-  baseGrad.addColorStop(0, "#40444d");
-  baseGrad.addColorStop(0.42, "#b2b8c4");
-  baseGrad.addColorStop(0.7, "#767d8a");
-  baseGrad.addColorStop(1, "#363a42");
-  chainCtx.fillStyle = baseGrad;
-  chainCtx.beginPath();
-  chainCtx.roundRect(-4.8, 2.2, 9.6, 8, [2.2, 2.2, 1.2, 1.2]);
-  chainCtx.fill();
-
-  // Horizontal screw threads
-  chainCtx.strokeStyle = "rgba(28, 30, 36, 0.55)";
-  chainCtx.lineWidth = 0.85;
-  for (const ty of [4.2, 6.2, 8.2]) {
-    chainCtx.beginPath();
-    chainCtx.moveTo(-4.7, ty);
-    chainCtx.lineTo(4.7, ty + 0.55);
-    chainCtx.stroke();
-  }
-
-  // Classic glass bulb silhouette
-  chainCtx.beginPath();
-  chainCtx.moveTo(-4.6, 9.6);
-  chainCtx.bezierCurveTo(-4.8, 13.8, -9.8, 15.2, -9.8, 21.0);
-  chainCtx.arc(0, 21.0, 9.8, Math.PI, 0, true);
-  chainCtx.bezierCurveTo(9.8, 15.2, 4.8, 13.8, 4.6, 9.6);
+  chainCtx.moveTo(0, 0);
+  chainCtx.bezierCurveTo(6.5, 4, 8.2, 13.5, 6.2, 18.5);
+  chainCtx.arc(0, 18.2, 6.2, 0.05, Math.PI - 0.05);
+  chainCtx.bezierCurveTo(-8.2, 13.5, -6.5, 4, 0, 0);
   chainCtx.closePath();
-
-  const glassGrad = chainCtx.createRadialGradient(0, 19.5, 1, 0, 20.5, 12.2);
-  if (lightActivated) {
-    glassGrad.addColorStop(0, "rgba(255, 253, 236, 0.98)");
-    glassGrad.addColorStop(0.45, "rgba(255, 224, 138, 0.92)");
-    glassGrad.addColorStop(1, "rgba(222, 162, 72, 0.8)");
-  } else {
-    glassGrad.addColorStop(0, `rgba(255, 238, 190, ${(0.28 + heat * 0.52).toFixed(2)})`);
-    glassGrad.addColorStop(0.55, `rgba(196, 178, 136, ${(0.22 + heat * 0.34).toFixed(2)})`);
-    glassGrad.addColorStop(1, `rgba(74, 72, 66, ${(0.34 + heat * 0.14).toFixed(2)})`);
-  }
-  chainCtx.fillStyle = glassGrad;
   chainCtx.fill();
 
-  chainCtx.strokeStyle = lightActivated
-    ? "rgba(255, 244, 206, 0.85)"
-    : `rgba(218, 222, 228, ${(0.42 + heat * 0.25).toFixed(2)})`;
-  chainCtx.lineWidth = 0.95;
-  chainCtx.stroke();
-
-  // Internal support wires & tungsten filament coil
-  chainCtx.strokeStyle = lightActivated
-    ? "rgba(255, 255, 250, 0.98)"
-    : `rgba(224, 192, 128, ${(0.46 + heat * 0.48).toFixed(2)})`;
+  chainCtx.strokeStyle = "rgba(255, 248, 224, 0.44)";
   chainCtx.lineWidth = 0.9;
   chainCtx.beginPath();
-  chainCtx.moveTo(-2.1, 10.6);
-  chainCtx.lineTo(-2.6, 19.6);
-  chainCtx.lineTo(-1.3, 17.8);
-  chainCtx.lineTo(0, 19.3);
-  chainCtx.lineTo(1.3, 17.8);
-  chainCtx.lineTo(2.6, 19.6);
-  chainCtx.lineTo(2.1, 10.6);
+  chainCtx.moveTo(-2.2, 5.5);
+  chainCtx.quadraticCurveTo(-4.6, 12.2, -3.1, 18.2);
   chainCtx.stroke();
 
-  // Glass cheek specular highlight
-  chainCtx.strokeStyle = lightActivated ? "rgba(255, 255, 255, 0.58)" : "rgba(255, 255, 255, 0.32)";
-  chainCtx.lineWidth = 1.35;
-  chainCtx.beginPath();
-  chainCtx.moveTo(-6.2, 17.6);
-  chainCtx.quadraticCurveTo(-7.2, 22.0, -4.4, 25.8);
-  chainCtx.stroke();
+  // Pull progress cue ring around the fob (glows full once clicked/armed)
+  if ((chainState.dragging && chainState.housingPull > 4) || (chainState.pullArmed && !lightActivated)) {
+    const pct = chainState.pullArmed ? 1 : Math.min(1, chainState.housingPull / CLICK_THRESHOLD);
+    const ringAlpha = chainState.pullArmed ? 0.85 : 0.28 + pct * 0.5;
+    chainCtx.strokeStyle = `rgba(248, 228, 174, ${ringAlpha.toFixed(2)})`;
+    chainCtx.lineWidth = 1.65;
+    chainCtx.beginPath();
+    chainCtx.arc(0, 14, 13.5, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+    chainCtx.stroke();
+  }
 
   chainCtx.restore();
 
@@ -1218,7 +1166,7 @@ function setupLightChain() {
   });
 
   chainCanvas.addEventListener("pointerdown", (e) => {
-    if (!chainActive || chainHiding || lightActivated) return;
+    if (!chainActive || chainHiding || lightActivated || chainState.pullArmed) return;
     const hitIdx = findGrabNode(e.clientX, e.clientY);
     if (hitIdx < 0) return;
 
@@ -1241,7 +1189,7 @@ function setupLightChain() {
     const throwVx = Math.max(-22, Math.min(22, (chainState.ptrX - chainState.prevPtrX) * 0.7));
     const throwVy = Math.max(-18, Math.min(18, (chainState.ptrY - chainState.prevPtrY) * 0.45));
 
-    if (!lightActivated && chainState.housingPull < 6 && Math.abs(throwVx) < 1) {
+    if (!lightActivated && !chainState.pullArmed && chainState.housingPull < 6 && Math.abs(throwVx) < 1) {
       node.px = node.x - (Math.random() > 0.5 ? 1 : -1) * 4.5;
     } else if (node) {
       node.px = node.x - throwVx;
@@ -1254,11 +1202,8 @@ function setupLightChain() {
     chainCanvas.style.cursor = "default";
     try { chainCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
 
-    if (lightActivated) {
-      if (chainFadeTimer) clearTimeout(chainFadeTimer);
-      chainFadeTimer = setTimeout(() => {
-        hideAndDisposeChain();
-      }, 140);
+    if (chainState.pullArmed && !lightActivated) {
+      chainState.releasePull = Math.max(chainState.housingPull, 1);
     }
   };
 
