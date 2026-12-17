@@ -168,13 +168,18 @@ body {
 }
 
 #pin-input {
+  position: relative;
+  z-index: 1;
   width: 100%;
   display: block;
   padding: 13px;
   border-radius: 12px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-tertiary);
-  color: #fff;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  caret-color: transparent;
   font-size: 18px;
   text-align: center;
   letter-spacing: 5px;
@@ -182,11 +187,15 @@ body {
   transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
 }
 
+#pin-input::selection {
+  background: transparent;
+  color: transparent;
+}
+
 #pin-input:disabled {
   pointer-events: none;
-  color: rgba(205, 236, 255, 0.4);
-  background: #1a2430;
-  border-color: rgba(152, 214, 255, 0.42);
+  background: #14202b;
+  border-color: rgba(88, 174, 228, 0.4);
 }
 
 #pin-input:not(:disabled) {
@@ -199,18 +208,43 @@ body {
   box-shadow: 0 0 0 2px rgba(88, 101, 242, 0.25);
 }
 
+.pin-mask-display {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: 5px;
+  padding-left: 5px;
+  color: #fff;
+  transition: color 0.25s ease;
+}
+
+.pin-mask-display.is-placeholder {
+  color: rgba(148, 155, 164, 0.65);
+}
+
+#pin-input:disabled + .pin-mask-display {
+  color: rgba(132, 198, 236, 0.34);
+}
+
 .pin-freeze-wrap.unlocked #pin-input {
   animation: thawPulse 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes thawPulse {
-  0% { box-shadow: 0 0 0 0 rgba(165, 228, 255, 0.75); }
-  100% { box-shadow: 0 0 0 10px rgba(165, 228, 255, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(104, 196, 245, 0.62); }
+  100% { box-shadow: 0 0 0 10px rgba(104, 196, 245, 0); }
 }
 
 .ice-overlay {
   position: absolute;
   inset: 0;
+  z-index: 3;
   border-radius: 12px;
   pointer-events: none;
   overflow: hidden;
@@ -221,16 +255,18 @@ body {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 12% 15%, rgba(226, 246, 255, 0.48) 0%, transparent 40%),
-    radial-gradient(circle at 88% 82%, rgba(190, 232, 255, 0.42) 0%, transparent 46%),
-    linear-gradient(128deg, rgba(168, 222, 255, 0.34) 0%, rgba(112, 182, 232, 0.14) 45%, rgba(215, 243, 255, 0.36) 100%);
-  border: 1.5px solid rgba(198, 238, 255, 0.65);
+    radial-gradient(ellipse at 14% 12%, rgba(92, 188, 238, 0.24) 0%, transparent 46%),
+    radial-gradient(ellipse at 86% 88%, rgba(44, 134, 196, 0.26) 0%, transparent 50%),
+    linear-gradient(122deg, rgba(64, 158, 214, 0.22) 0%, rgba(16, 48, 76, 0.14) 46%, rgba(84, 180, 232, 0.18) 100%),
+    linear-gradient(108deg, transparent 30%, rgba(132, 212, 250, 0.08) 44%, transparent 54%);
+  border: 1px solid rgba(98, 188, 238, 0.46);
   border-radius: 12px;
   box-shadow:
-    inset 0 0 14px rgba(185, 233, 255, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  backdrop-filter: blur(2.2px);
-  -webkit-backdrop-filter: blur(2.2px);
+    inset 0 0 18px rgba(10, 44, 72, 0.5),
+    inset 0 0 6px rgba(82, 178, 230, 0.2),
+    inset 0 1px 0 rgba(164, 224, 252, 0.26);
+  backdrop-filter: blur(1.4px);
+  -webkit-backdrop-filter: blur(1.4px);
   transition: opacity 0.25s ease, backdrop-filter 0.25s ease;
 }
 
@@ -248,33 +284,51 @@ body {
 
 .crack-shadow {
   fill: none;
-  stroke: rgba(8, 34, 58, 0.55);
-  stroke-width: 2.3;
+  stroke: rgba(4, 18, 34, 0.65);
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: translate(0.35px, 0.45px);
+}
+
+.crack-main {
+  fill: none;
+  stroke: rgba(176, 228, 255, 0.86);
+  stroke-width: 0.72;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-.crack-edge {
+.crack-fine {
   fill: none;
-  stroke: rgba(235, 249, 255, 0.94);
-  stroke-width: 1.25;
+  stroke: rgba(138, 212, 248, 0.52);
+  stroke-width: 0.45;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.crack-facet {
+  fill: rgba(106, 196, 242, 0.08);
+  stroke: none;
+}
+
+.crack-facet-strong {
+  fill: rgba(114, 204, 248, 0.12);
 }
 
 /* Progressive Ice Damage Stages */
 .pin-freeze-wrap[data-ice-stage="1"] .crack-l1 { opacity: 1; }
 .pin-freeze-wrap[data-ice-stage="1"] .ice-frost {
-  backdrop-filter: blur(1.8px);
-  -webkit-backdrop-filter: blur(1.8px);
+  backdrop-filter: blur(1.1px);
+  -webkit-backdrop-filter: blur(1.1px);
 }
 
 .pin-freeze-wrap[data-ice-stage="2"] .crack-l1,
 .pin-freeze-wrap[data-ice-stage="2"] .crack-l2 { opacity: 1; }
 .pin-freeze-wrap[data-ice-stage="2"] .ice-frost {
-  opacity: 0.85;
-  backdrop-filter: blur(1.3px);
-  -webkit-backdrop-filter: blur(1.3px);
+  opacity: 0.84;
+  backdrop-filter: blur(0.8px);
+  -webkit-backdrop-filter: blur(0.8px);
 }
 
 .pin-freeze-wrap[data-ice-stage="3"] .crack-l1,
@@ -282,9 +336,9 @@ body {
 .pin-freeze-wrap[data-ice-stage="3"] .crack-l3 { opacity: 1; }
 .pin-freeze-wrap[data-ice-stage="3"] .ice-frost {
   opacity: 0.68;
-  border-color: rgba(220, 244, 255, 0.85);
-  backdrop-filter: blur(0.8px);
-  -webkit-backdrop-filter: blur(0.8px);
+  border-color: rgba(124, 204, 244, 0.62);
+  backdrop-filter: blur(0.5px);
+  -webkit-backdrop-filter: blur(0.5px);
 }
 
 .pin-freeze-wrap[data-ice-stage="4"] .ice-overlay {
@@ -308,9 +362,9 @@ body {
   position: absolute;
   top: 0;
   left: 0;
-  background: linear-gradient(135deg, rgba(235, 250, 255, 0.92), rgba(145, 212, 250, 0.55));
+  background: linear-gradient(135deg, rgba(168, 224, 252, 0.8), rgba(56, 146, 206, 0.48));
   clip-path: polygon(50% 0%, 100% 35%, 72% 100%, 12% 82%);
-  box-shadow: 0 0 6px rgba(175, 232, 255, 0.45);
+  box-shadow: 0 0 5px rgba(96, 188, 238, 0.35);
   will-change: transform, opacity;
 }
 
