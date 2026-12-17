@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=29" />
+  <link rel="stylesheet" href="./style.css?v=30" />
   <script>
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -18,9 +18,12 @@
   </script>
 </head>
 <body>
-  <!-- ONE-TIME LOGIN GATE -->
+<!-- ONE-TIME LOGIN GATE -->
   <div id="login-screen" class="screen">
-    <div class="login-card">
+    <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+    <div id="login-card" class="login-card">
+      <span class="card-nail nail-left" aria-hidden="true"></span>
+      <span class="card-nail nail-right" aria-hidden="true"></span>
       <div class="brand-badge">PRIVATE SPACE</div>
       <h1>chat4two</h1>
       <p class="subtitle">Choose your profile & unlock</p>
@@ -28,8 +31,30 @@
         <button type="button" id="user-abhi" class="user-btn active" data-user="abhi">Abhi</button>
         <button type="button" id="user-pratishtha" class="user-btn" data-user="pratishtha">Pratishtha</button>
       </div>
-      <input type="password" id="pin-input" inputmode="numeric" placeholder="••••" autocomplete="off" />
-      <button type="button" id="login-btn" class="primary-btn">Enter</button>
+      <div id="pin-freeze-wrap" class="pin-freeze-wrap" data-ice-stage="0">
+        <input type="password" id="pin-input" inputmode="numeric" placeholder="••••" autocomplete="off" disabled />
+        <div class="ice-overlay" aria-hidden="true">
+          <div class="ice-frost"></div>
+          <svg class="ice-cracks" viewBox="0 0 290 48" preserveAspectRatio="none">
+            <!-- Stage 1: Floor impact crack -->
+            <g class="crack-layer crack-l1">
+              <path class="crack-shadow" d="M172 48 L162 33 L144 25 M162 33 L184 26 M162 33 L169 17" />
+              <path class="crack-edge" d="M172 48 L162 33 L144 25 M162 33 L184 26 M162 33 L169 17" />
+            </g>
+            <!-- Stage 2: Wall hit 1 side fractures -->
+            <g class="crack-layer crack-l2">
+              <path class="crack-shadow" d="M0 17 L34 24 L69 11 M34 24 L56 39 M290 29 L252 22 L224 34 M252 22 L236 9" />
+              <path class="crack-edge" d="M0 17 L34 24 L69 11 M34 24 L56 39 M290 29 L252 22 L224 34 M252 22 L236 9" />
+            </g>
+            <!-- Stage 3: Wall hit 2 deep shatter network -->
+            <g class="crack-layer crack-l3">
+              <path class="crack-shadow" d="M92 0 L110 20 L144 25 M69 11 L110 20 L122 48 M56 39 L88 48 M169 17 L205 13 L236 0 M205 13 L252 22 M184 26 L211 48" />
+              <path class="crack-edge" d="M92 0 L110 20 L144 25 M69 11 L110 20 L122 48 M56 39 L88 48 M169 17 L205 13 L236 0 M205 13 L252 22 M184 26 L211 48" />
+            </g>
+          </svg>
+        </div>
+      </div>
+      <button type="button" id="login-btn" class="primary-btn" disabled>Enter</button>
       <p id="login-error" class="error-text"></p>
     </div>
   </div>
@@ -143,6 +168,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=28"></script>
+  <script type="module" src="./app.js?v=30"></script>
 </body>
 </html>
