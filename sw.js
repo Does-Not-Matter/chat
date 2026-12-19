@@ -1,20 +1,17 @@
-importScripts("https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js");
-importScripts("https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js");
-
-firebase.initializeApp({
-  apiKey: "AIzaSyBzABYwXXnnRXejpLxnKkSrKd-cS3uAERY",
-  authDomain: "chat4two-1e7cc.firebaseapp.com",
-  databaseURL: "https://chat4two-1e7cc-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "chat4two-1e7cc",
-  storageBucket: "chat4two-1e7cc.firebasestorage.app",
-  messagingSenderId: "265330573704",
-  appId: "1:265330573704:web:6df3b692c2c33a9dfefa3d"
-});
-
-const CACHE_NAME = "chat4two-v1";
+const CACHE_NAME = "chat4two-v2";
 
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(clients.claim()));
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      )
+      .then(() => self.clients.claim())
+  );
+});
 
 // Always fetch newest HTML/CSS/JS from network, bypassing Chrome's disk cache
 self.addEventListener("fetch", (event) => {
@@ -37,32 +34,59 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-const messaging = firebase.messaging();
+// Native Web Push listener (fast cold wake, no Firebase SDK boot overhead)
+self.addEventListener("push", (event) => {
+  let raw = {};
+  try {
+    raw = event.data ? event.data.json() : {};
+  } catch (_) {
+    raw = { body: event.data ? event.data.text() : "" };
+  }
 
-messaging.onBackgroundMessage(async (payload) => {
-  const allClients = await clients.matchAll({ type: "window", includeUncontrolled: true });
-  const isFocused = allClients.some((c) => c.focused);
-  if (isFocused) return;
+  // FCM v1 wraps custom fields inside raw.data
+  const data = raw.data || raw;
+  const title = data.title || "New Message";
+  const body = data.body || "";
+  const url = data.url || "./";
+  const tag = data.tag || "chat4two-msg";
+  const timestamp = Number(data.sentAt) || Date.now();
 
-  const { title, body, url } = payload.data || {};
-  self.registration.showNotification(title || "New Message", {
-    body: body || "",
-    icon: "./icon-192.png",
-    badge: "./icon-192.png",
-    tag: "chat4two-msg",
-    renotify: true,
-    data: { url: url || "./" }
-  });
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((allClients) => {
+        // Skip notification if the user already has the chat open and visible
+        const isVisible = allClients.some(
+          (c) => c.visibilityState === "visible" || c.focused
+        );
+        if (isVisible) return;
+
+        // Return the promise so Android keeps the worker alive until the alert displays
+        return self.registration.showNotification(title, {
+          body,
+          icon: "./icon-192.png",
+          badge: "./icon-192.png",
+          tag,
+          renotify: true,
+          timestamp,
+          data: { url }
+        });
+      })
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const targetUrl = new URL(event.notification.data?.url || "./", self.location.origin).href;
+
   event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
-      for (const client of windowClients) {
-        if ("focus" in client) return client.focus();
-      }
-      if (clients.openWindow) return clients.openWindow("./");
-    })
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windowClients) => {
+        for (const client of windowClients) {
+          if ("focus" in client) return client.focus();
+        }
+        if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+      })
   );
 });
