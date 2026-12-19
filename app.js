@@ -1625,14 +1625,20 @@ async function setupPresence() {
     unreadCutoffTs = 0;
   }
 
+  // Only mark online if the page is actually visible (prevents background reconnects from blocking alerts)
   onValue(connectedRef, (snap) => {
     if (snap.val() === true) {
-      update(myPresenceRef, { online: true, typing: false });
       onDisconnect(myPresenceRef).update({
         online: false,
         typing: false,
         lastSeen: serverTimestamp()
       });
+
+      if (document.visibilityState === "visible") {
+        update(myPresenceRef, { online: true, typing: false });
+      } else {
+        update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
+      }
     }
   });
 
@@ -1646,6 +1652,11 @@ async function setupPresence() {
       }
       update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
     }
+  });
+
+  // Ensure closing/swiping away the PWA marks offline right away
+  window.addEventListener("pagehide", () => {
+    update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
   });
 
   onValue(partnerPresenceRef, (snap) => {
@@ -2844,15 +2855,19 @@ async function sendMessage() {
 
   await set(newMsgRef, payload);
 
-  if (partnerToken && WORKER_URL.startsWith("http")) {
+  // Do not send push notifications while the partner is actively online
+  const isPartnerOnline = Boolean(partnerPresence && partnerPresence.online);
+  if (partnerToken && !isPartnerOnline && WORKER_URL.startsWith("http")) {
     fetch(WORKER_URL, {
       method: "POST",
+      keepalive: true, // Lets the request finish even if you lock/leave the app right after sending
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         token: partnerToken,
         title: USERS[me].name,
         body: text || "📷 Sent an image",
-        url: location.href
+        url: location.href,
+        tag: `chat4two-${me}`
       })
     }).catch(() => {});
   }
@@ -2863,22 +2878,55 @@ async function setupPushNotifications() {
   const notifBtn = document.getElementById("notif-btn");
   notifBtn.classList.remove("hidden");
 
-  const registerToken = async () => {
-    if (!messaging || !("Notification" in window)) return;
-    const perm = await Notification.requestPermission();
-    if (perm === "granted") {
+  let lastTokenSync = 0;
+
+  const clearDeliveredNotifications = async () => {
+    try {
       const reg = await navigator.serviceWorker.ready;
-      const token = await getToken(messaging, { vapidKey: VAPID_KEY, serviceWorkerRegistration: reg });
+      const openNotifs = await reg.getNotifications();
+      openNotifs.forEach((n) => n.close());
+    } catch (_) {}
+  };
+
+  const registerToken = async (askPermission = false) => {
+    if (!messaging || !("Notification" in window)) return;
+    try {
+      const perm = askPermission
+        ? await Notification.requestPermission()
+        : Notification.permission;
+      if (perm !== "granted") return;
+
+      const reg = await navigator.serviceWorker.ready;
+      const token = await getToken(messaging, {
+        vapidKey: VAPID_KEY,
+        serviceWorkerRegistration: reg
+      });
+
       if (token) {
         await set(ref(db, `chats/${roomPin}/tokens/${me}`), token);
+        lastTokenSync = Date.now();
         notifBtn.textContent = "🔕";
         notifBtn.title = "Notifications Active";
       }
-    }
+    } catch (_) {}
   };
 
-  notifBtn.addEventListener("click", registerToken);
-  if (Notification.permission === "granted") registerToken();
+  notifBtn.addEventListener("click", () => registerToken(true));
+
+  if (Notification.permission === "granted") {
+    registerToken(false);
+    clearDeliveredNotifications();
+  }
+
+  // Refresh token periodically on resume (catches silent FCM token rotations) and clear old alerts
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Notification.permission === "granted") {
+      clearDeliveredNotifications();
+      if (Date.now() - lastTokenSync > 30 * 60 * 1000) {
+        registerToken(false);
+      }
+    }
+  });
 }
 
 // Helpers
