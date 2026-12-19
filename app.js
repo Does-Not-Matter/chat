@@ -1659,6 +1659,22 @@ async function setupPresence() {
     update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
   });
 
+  // Re-assert online if the window regains focus
+  window.addEventListener("focus", () => {
+    if (document.visibilityState === "visible") {
+      update(myPresenceRef, { online: true });
+      markAsRead();
+    }
+  });
+
+  // Self-heal if another tab/device of the same user closes and flips online to false
+  onValue(myPresenceRef, (snap) => {
+    const val = snap.val();
+    if (document.visibilityState === "visible" && (!val || val.online !== true)) {
+      update(myPresenceRef, { online: true });
+    }
+  });
+
   onValue(partnerPresenceRef, (snap) => {
     partnerPresence = snap.val() || {};
     const dot = document.getElementById("status-dot");
@@ -2855,8 +2871,15 @@ async function sendMessage() {
 
   await set(newMsgRef, payload);
 
-  // Do not send push notifications while the partner is actively online
-  const isPartnerOnline = Boolean(partnerPresence && partnerPresence.online);
+  // Check both local state and live RTDB so we never push while the partner is online
+  let isPartnerOnline = Boolean(partnerPresence && partnerPresence.online);
+  if (!isPartnerOnline) {
+    try {
+      const liveOnlineSnap = await get(ref(db, `chats/${roomPin}/presence/${partner}/online`));
+      isPartnerOnline = liveOnlineSnap.val() === true;
+    } catch (_) {}
+  }
+
   if (!partnerToken) {
     console.warn("[push] skipped: partnerToken is empty");
   } else if (isPartnerOnline) {
