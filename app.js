@@ -2857,11 +2857,15 @@ async function sendMessage() {
 
   // Do not send push notifications while the partner is actively online
   const isPartnerOnline = Boolean(partnerPresence && partnerPresence.online);
-  if (partnerToken && !isPartnerOnline && WORKER_URL.startsWith("http")) {
+  if (!partnerToken) {
+    console.warn("[push] skipped: partnerToken is empty");
+  } else if (isPartnerOnline) {
+    console.log("[push] skipped: partner is online");
+  } else if (WORKER_URL.startsWith("http")) {
     fetch(WORKER_URL, {
       method: "POST",
-      keepalive: true, // Lets the request finish even if you lock/leave the app right after sending
-      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
       body: JSON.stringify({
         token: partnerToken,
         title: USERS[me].name,
@@ -2869,7 +2873,13 @@ async function sendMessage() {
         url: location.href,
         tag: `chat4two-${me}`
       })
-    }).catch(() => {});
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          console.error("[push] Worker/FCM error:", res.status, await res.text());
+        }
+      })
+      .catch((err) => console.error("[push] Fetch failed:", err));
   }
 }
 
