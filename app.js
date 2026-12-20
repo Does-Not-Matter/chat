@@ -1566,7 +1566,6 @@ async function startChat() {
   document.getElementById("partner-name").textContent = USERS[partner].name;
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
-  await migrateMessagesToDateStructure();
   await setupPresence();
   setupAvatars();
   setupMessagesStream();
@@ -1575,41 +1574,6 @@ async function startChat() {
   if (isStandaloneApp()) {
     setupPushNotifications();
   }
-}
-
-// Organizes any flat messages directly into messages/YYYY-MM-DD/<msgId>
-async function migrateMessagesToDateStructure() {
-  try {
-    const rootChatRef = ref(db, `chats/${roomPin}`);
-    const updates = {};
-
-    const byDateSnap = await get(ref(db, `chats/${roomPin}/messagesByDate`));
-    if (byDateSnap.exists()) {
-      updates["messagesByDate"] = null;
-    }
-
-    const msgsSnap = await get(ref(db, `chats/${roomPin}/messages`));
-    if (msgsSnap.exists()) {
-      const dateFolderPattern = /^\d{4}-\d{2}-\d{2}$/;
-      msgsSnap.forEach((child) => {
-        const key = child.key;
-        if (!dateFolderPattern.test(key) && key !== "unknown-date") {
-          const val = child.val();
-          if (val && typeof val === "object") {
-            const dateKey = getDateKey(val.ts) || "unknown-date";
-            const cleanVal = { ...val };
-            delete cleanVal.date;
-            updates[`messages/${dateKey}/${key}`] = cleanVal;
-            updates[`messages/${key}`] = null;
-          }
-        }
-      });
-    }
-
-    if (Object.keys(updates).length > 0) {
-      await update(rootChatRef, updates);
-    }
-  } catch (_) {}
 }
 
 // 1. Live Presence, Typing & Last Seen
@@ -1925,7 +1889,7 @@ async function loadOlderMessages() {
   }
 }
 
-async function ensureDateBucketLoaded(targetDateKey) {
+async function ensureDateBucketLoaded(targetDateKey, renderOpts = {}) {
   if (!targetDateKey || (oldestLoadedDateKey && targetDateKey >= oldestLoadedDateKey)) {
     return;
   }
@@ -1951,8 +1915,102 @@ async function ensureDateBucketLoaded(targetDateKey) {
     if (fetchedKeys.length > 0 && fetchedKeys[0] < oldestLoadedDateKey) {
       oldestLoadedDateKey = fetchedKeys[0];
     }
-    renderMessages();
+    renderMessages(renderOpts);
   } catch (_) {}
+}
+
+let isJumpingToReply = false;
+
+// Re-triggers the highlight flash even if the same target is clicked twice
+function flashMessageRow(targetRow) {
+  targetRow.classList.remove("jump-flash");
+  void targetRow.offsetWidth;
+  targetRow.classList.add("jump-flash");
+  clearTimeout(targetRow._flashTimer);
+  targetRow._flashTimer = setTimeout(() => {
+    targetRow.classList.remove("jump-flash");
+  }, 1890);
+}
+
+// Jumps to a replied-to message, fetching older date buckets if needed
+async function jumpToMessage(targetId, replyRowEl = null) {
+  if (!targetId) return;
+
+  // Fast path: message is already rendered in the DOM
+  let targetRow = rowNodes.get(targetId);
+  if (targetRow) {
+    smoothScrollToRow(targetRow, 760);
+    flashMessageRow(targetRow);
+    return;
+  }
+
+  if (isJumpingToReply || isLoadingHistory) return;
+  isJumpingToReply = true;
+  isLoadingHistory = true;
+  updateHistoryStatus(allMsgs.size);
+  if (replyRowEl) replyRowEl.classList.add("jumping");
+
+  try {
+    // Use known date folder if search already indexed this message
+    const cachedMsg = searchCorpus.get(targetId);
+    if (cachedMsg && cachedMsg._dateKey) {
+      const prevScrollHeight = messagesContainer.scrollHeight;
+      const prevScrollTop = messagesContainer.scrollTop;
+      await ensureDateBucketLoaded(cachedMsg._dateKey, {
+        preserveScroll: true,
+        prevScrollHeight,
+        prevScrollTop
+      });
+    } else {
+      // Otherwise walk backward in 5-day batches until found or history ends
+      const batchSize = 5;
+      while (!allMsgs.has(targetId) && hasMoreHistory && oldestLoadedDateKey) {
+        const prevScrollHeight = messagesContainer.scrollHeight;
+        const prevScrollTop = messagesContainer.scrollTop;
+        const msgsRef = ref(db, `chats/${roomPin}/messages`);
+        const olderQuery = query(
+          msgsRef,
+          orderByKey(),
+          endBefore(oldestLoadedDateKey),
+          limitToLast(batchSize)
+        );
+        const snap = await get(olderQuery);
+
+        if (snap.size < batchSize) {
+          hasMoreHistory = false;
+        }
+        if (snap.size === 0) break;
+
+        const fetchedKeys = [];
+        snap.forEach((dateChild) => {
+          const dateKey = dateChild.key;
+          fetchedKeys.push(dateKey);
+          ingestDateBucket(dateKey, dateChild.val());
+          watchOlderDateFolder(dateKey);
+        });
+
+        if (!fetchedKeys.length || fetchedKeys[0] >= oldestLoadedDateKey) {
+          hasMoreHistory = false;
+          break;
+        }
+
+        oldestLoadedDateKey = fetchedKeys[0];
+        renderMessages({ preserveScroll: true, prevScrollHeight, prevScrollTop });
+      }
+    }
+
+    targetRow = rowNodes.get(targetId);
+    if (targetRow) {
+      smoothScrollToRow(targetRow, 760);
+      flashMessageRow(targetRow);
+    }
+  } catch (_) {
+  } finally {
+    isJumpingToReply = false;
+    isLoadingHistory = false;
+    updateHistoryStatus(allMsgs.size);
+    if (replyRowEl) replyRowEl.classList.remove("jumping");
+  }
 }
 
 // Strict ASCII sort by date folder then Firebase push ID
@@ -2196,6 +2254,15 @@ function createMessageRow(msgId) {
     if (e.target.closest(".msg-avatar.mine")) {
       e.stopPropagation();
       avatarInput.click();
+      return;
+    }
+
+    // Jump to the original message when tapping/clicking the reply preview
+    const replyContext = e.target.closest(".reply-context-row");
+    if (replyContext && currentMsg.replyTo?.id) {
+      e.stopPropagation();
+      setSelectedRow(null);
+      jumpToMessage(currentMsg.replyTo.id, replyContext);
       return;
     }
 
