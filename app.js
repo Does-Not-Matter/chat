@@ -1921,6 +1921,9 @@ async function ensureDateBucketLoaded(targetDateKey, renderOpts = {}) {
 
 let isJumpingToReply = false;
 
+const JUMP_SCROLL_MS = 813; // 7% slower than 760ms
+const JUMP_FLASH_MS = 1748; // 7.5% shorter than 1890ms
+
 // Re-triggers the highlight flash even if the same target is clicked twice
 function flashMessageRow(targetRow) {
   targetRow.classList.remove("jump-flash");
@@ -1929,7 +1932,7 @@ function flashMessageRow(targetRow) {
   clearTimeout(targetRow._flashTimer);
   targetRow._flashTimer = setTimeout(() => {
     targetRow.classList.remove("jump-flash");
-  }, 1890);
+  }, JUMP_FLASH_MS);
 }
 
 // Jumps to a replied-to message, fetching older date buckets if needed
@@ -1939,7 +1942,7 @@ async function jumpToMessage(targetId, replyRowEl = null) {
   // Fast path: message is already rendered in the DOM
   let targetRow = rowNodes.get(targetId);
   if (targetRow) {
-    smoothScrollToRow(targetRow, 760);
+    smoothScrollToRow(targetRow);
     flashMessageRow(targetRow);
     return;
   }
@@ -2001,7 +2004,7 @@ async function jumpToMessage(targetId, replyRowEl = null) {
 
     targetRow = rowNodes.get(targetId);
     if (targetRow) {
-      smoothScrollToRow(targetRow, 760);
+      smoothScrollToRow(targetRow);
       flashMessageRow(targetRow);
     }
   } catch (_) {
@@ -2598,30 +2601,61 @@ async function loadFullSearchCorpus() {
   }
 }
 
-function smoothScrollToRow(targetRow, durationMs = 760) {
+let activeScrollCancel = null;
+
+function smoothScrollToRow(targetRow, durationMs = JUMP_SCROLL_MS) {
+  // Cancel any in-progress glide so overlapping jumps never fight each other
+  if (activeScrollCancel) {
+    activeScrollCancel();
+    activeScrollCancel = null;
+  }
+
   const containerRect = messagesContainer.getBoundingClientRect();
   const rowRect = targetRow.getBoundingClientRect();
   const startTop = messagesContainer.scrollTop;
-  const offsetToCenter = rowRect.top - containerRect.top - (containerRect.height / 2) + (rowRect.height / 2);
+  const offsetToCenter =
+    rowRect.top - containerRect.top - (containerRect.height / 2) + (rowRect.height / 2);
   const maxScroll = messagesContainer.scrollHeight - messagesContainer.clientHeight;
   const targetTop = Math.max(0, Math.min(startTop + offsetToCenter, maxScroll));
   const delta = targetTop - startTop;
 
   if (Math.abs(delta) < 2) return;
 
-  const startTime = performance.now();
-  const easeInOutQuart = (t) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
+  let rafId = null;
+  let startTime = null;
+
+  // Smootherstep curve: zero velocity & acceleration at both ends for a silkier glide
+  const smootherStep = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+
+  const stop = () => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    messagesContainer.removeEventListener("wheel", stop);
+    messagesContainer.removeEventListener("touchstart", stop);
+    if (activeScrollCancel === stop) activeScrollCancel = null;
+  };
+
+  activeScrollCancel = stop;
+  // Release control immediately if the user manually scrolls mid-glide
+  messagesContainer.addEventListener("wheel", stop, { passive: true });
+  messagesContainer.addEventListener("touchstart", stop, { passive: true });
 
   function step(now) {
-    const elapsed = now - startTime;
-    const progress = Math.min(elapsed / durationMs, 1);
-    messagesContainer.scrollTop = startTop + delta * easeInOutQuart(progress);
+    // Anchor to first rAF timestamp to avoid a 1-frame initial jump
+    if (startTime === null) startTime = now;
+    const progress = Math.min((now - startTime) / durationMs, 1);
+    messagesContainer.scrollTop = startTop + delta * smootherStep(progress);
+
     if (progress < 1) {
-      requestAnimationFrame(step);
+      rafId = requestAnimationFrame(step);
+    } else {
+      stop();
     }
   }
 
-  requestAnimationFrame(step);
+  rafId = requestAnimationFrame(step);
 }
 
 function escapeRegex(str) {
@@ -2758,9 +2792,8 @@ function runSearch() {
       }
       const targetRow = rowNodes.get(msg.id);
       if (targetRow) {
-        smoothScrollToRow(targetRow, 760);
-        targetRow.classList.add("jump-flash");
-        setTimeout(() => targetRow.classList.remove("jump-flash"), 1890);
+        smoothScrollToRow(targetRow);
+        flashMessageRow(targetRow);
       }
     });
 
