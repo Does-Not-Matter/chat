@@ -27,6 +27,8 @@ const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
 const LIVE_DATE_BUCKETS = 3;
 const OLDER_DATE_BUCKETS = 2;
 const SEARCH_DEBOUNCE_MS = 1000;
+const SEARCH_PAGE_SIZE = 25;
+const FILTER_SENTINEL = "\u200B"; // Enables single-backspace atomic tag deletion on desktop & mobile keyboards
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -47,6 +49,11 @@ let replyingTo = null;
 let editingMsgId = null;
 let pendingImageBase64 = null;
 let typingTimeout = null;
+let isPinnedToBottom = true;
+let ignoreScrollUnpinUntil = 0;
+let lastMessagesHeight = 0;
+let scrolledUpNewCount = 0;
+let isSendingImage = false;
 
 // Pagination, Message Store & Incremental DOM Registry
 const allMsgs = new Map();
@@ -63,6 +70,12 @@ const searchCorpus = new Map();
 let searchIndexFetched = false;
 let isFetchingSearch = false;
 let searchDebounceTimer = null;
+let searchFilterMode = "none"; // "none" | "from-pending" | "from-user"
+let searchFilterUser = null;   // null | "abhi" | "pratishtha"
+let currentSearchMatches = [];
+let currentSearchTerms = [];
+let currentSearchRawQuery = "";
+let currentSearchPage = 1;
 
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
@@ -83,6 +96,13 @@ const messagesContainer = document.getElementById("messages-container");
 const msgInput = document.getElementById("msg-input");
 const avatarInput = document.getElementById("avatar-input");
 const scrollBottomBtn = document.getElementById("scroll-bottom-btn");
+const newMsgsPill = document.getElementById("new-msgs-pill");
+const newMsgsPillText = document.getElementById("new-msgs-pill-text");
+const dropOverlay = document.getElementById("drop-overlay");
+const imagePreviewStatus = document.getElementById("image-preview-status");
+const imgBtn = document.getElementById("img-btn");
+const imageCancelBtn = document.getElementById("image-cancel");
+const sendBtn = document.getElementById("send-btn");
 
 // Search DOM Elements
 const searchScreen = document.getElementById("search-screen");
@@ -93,6 +113,12 @@ const searchInput = document.getElementById("search-input");
 const searchClearBtn = document.getElementById("search-clear-btn");
 const searchMeta = document.getElementById("search-meta");
 const searchResults = document.getElementById("search-results");
+const searchFilterTag = document.getElementById("search-filter-tag");
+const searchFilterBtn = document.getElementById("search-filter-btn");
+const searchFilterMenu = document.getElementById("search-filter-menu");
+const searchUserDropdown = document.getElementById("search-user-dropdown");
+const searchUserList = document.getElementById("search-user-list");
+const searchPagination = document.getElementById("search-pagination");
 
 // Persistent structural nodes inside messagesContainer
 const historyStatusEl = document.createElement("div");
@@ -1674,7 +1700,10 @@ function setupAvatars() {
   onValue(ref(db, `chats/${roomPin}/avatars`), (snap) => {
     avatars = snap.val() || {};
     renderMessages();
-    if (searchScreen.classList.contains("open") && searchInput.value.trim() && !searchDebounceTimer) {
+    if (!searchUserDropdown.classList.contains("hidden")) {
+      renderSearchUserOptions();
+    }
+    if (searchScreen.classList.contains("open") && (getSearchQueryText().trim() || searchFilterUser) && !searchDebounceTimer) {
       runSearch();
     }
   });
@@ -1714,7 +1743,43 @@ function isNearBottom() {
   return messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 140;
 }
 
+// Snaps directly to bottom and protects pin state across programmatic scrolls/resizes
+function snapToBottom(smooth = false) {
+  isPinnedToBottom = true;
+  ignoreScrollUnpinUntil = performance.now() + (smooth ? 420 : 120);
+  if (smooth) {
+    messagesContainer.scrollTo({ top: messagesContainer.scrollHeight, behavior: "smooth" });
+  } else {
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  }
+  clearScrolledUpNewCount();
+  lastMessagesHeight = messagesContainer.clientHeight;
+}
+
+function clearScrolledUpNewCount() {
+  if (scrolledUpNewCount === 0 && !newMsgsPill.classList.contains("visible")) return;
+  scrolledUpNewCount = 0;
+  newMsgsPill.classList.remove("visible");
+}
+
+function updateNewMsgsPill() {
+  if (scrolledUpNewCount > 0 && !isPinnedToBottom) {
+    const numLabel = scrolledUpNewCount > 99 ? "99+" : `${scrolledUpNewCount}+`;
+    newMsgsPillText.textContent = `${numLabel} new messages`;
+    newMsgsPill.classList.add("visible");
+    scrollBottomBtn.classList.remove("visible");
+  } else {
+    newMsgsPill.classList.remove("visible");
+  }
+}
+
 function updateScrollBottomBtn() {
+  // Keep the new-messages pill centered without colliding with the plain scroll button
+  if (scrolledUpNewCount > 0 && !isPinnedToBottom) {
+    scrollBottomBtn.classList.remove("visible");
+    return;
+  }
+
   const msgs = getSortedMessages();
   if (msgs.length === 0) {
     scrollBottomBtn.classList.remove("visible");
@@ -1792,7 +1857,7 @@ function watchOlderDateFolder(dateKey) {
   });
 }
 
-// 2. Date-Bucketed Messages Stream & Sequential Scroll History
+// 2. Date-Bucketed Messages Stream, Sticky Bottom & Sequential Scroll History
 function setupMessagesStream() {
   const msgsRef = ref(db, `chats/${roomPin}/messages`);
   const liveQuery = query(msgsRef, orderByKey(), limitToLast(LIVE_DATE_BUCKETS));
@@ -1824,30 +1889,96 @@ function setupMessagesStream() {
       markAsRead();
     }
 
+    let addedOwnMsg = false;
+    let addedPartnerCount = 0;
+    if (initialLoadDone && addedIds.size > 0) {
+      for (const id of addedIds) {
+        const m = allMsgs.get(id);
+        if (!m) continue;
+        if (m.sender === me) addedOwnMsg = true;
+        else addedPartnerCount += 1;
+      }
+    }
+
+    const wasPinned = !initialLoadDone || isPinnedToBottom || isNearBottom();
+    if (addedPartnerCount > 0 && !wasPinned && !addedOwnMsg) {
+      scrolledUpNewCount += addedPartnerCount;
+    }
+
     renderMessages({
-      forceBottom: !initialLoadDone,
-      smoothScroll: initialLoadDone && addedIds.size > 0,
+      forceBottom: !initialLoadDone || addedOwnMsg,
+      smoothScroll: initialLoadDone && addedIds.size > 0 && !addedOwnMsg,
       addedIds
     });
-    if (searchScreen.classList.contains("open") && searchInput.value.trim() && !searchDebounceTimer) {
+    updateNewMsgsPill();
+
+    if (searchScreen.classList.contains("open") && (getSearchQueryText().trim() || searchFilterUser) && !searchDebounceTimer) {
       runSearch();
     }
     initialLoadDone = true;
   });
 
+  // Release programmatic scroll lock immediately if user manually scrolls
+  const releaseManualScroll = () => { ignoreScrollUnpinUntil = 0; };
+  messagesContainer.addEventListener("touchstart", releaseManualScroll, { passive: true });
+  messagesContainer.addEventListener("wheel", releaseManualScroll, { passive: true });
+
   messagesContainer.addEventListener("scroll", () => {
+    // If container height changed (e.g. mobile keyboard opening), preserve bottom pin
+    const curHeight = messagesContainer.clientHeight;
+    if (curHeight !== lastMessagesHeight) {
+      lastMessagesHeight = curHeight;
+      if (isPinnedToBottom) {
+        snapToBottom(false);
+        return;
+      }
+    }
+
+    if (performance.now() >= ignoreScrollUnpinUntil) {
+      isPinnedToBottom = isNearBottom();
+    }
+
+    if (isPinnedToBottom) {
+      clearScrolledUpNewCount();
+    }
+
     if (messagesContainer.scrollTop <= 60 && !isLoadingHistory && hasMoreHistory) {
       loadOlderMessages();
     }
     updateScrollBottomBtn();
   });
 
+  // Keep pinned to bottom when mobile keyboard opens, typing bar shows, or composer grows
+  const keepBottomOnResize = () => {
+    lastMessagesHeight = messagesContainer.clientHeight;
+    if (isPinnedToBottom) {
+      snapToBottom(false);
+    }
+  };
+
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(keepBottomOnResize);
+    ro.observe(messagesContainer);
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", keepBottomOnResize);
+  }
+  window.addEventListener("resize", keepBottomOnResize);
+
+  msgInput.addEventListener("focus", () => {
+    if (!isPinnedToBottom) return;
+    requestAnimationFrame(() => snapToBottom(false));
+    setTimeout(() => { if (isPinnedToBottom) snapToBottom(false); }, 140);
+    setTimeout(() => { if (isPinnedToBottom) snapToBottom(false); }, 320);
+  });
+
   scrollBottomBtn.addEventListener("click", () => {
     scrollBottomBtn.classList.remove("visible");
-    messagesContainer.scrollTo({
-      top: messagesContainer.scrollHeight,
-      behavior: "smooth"
-    });
+    snapToBottom(true);
+  });
+
+  newMsgsPill.addEventListener("click", () => {
+    snapToBottom(true);
   });
 }
 
@@ -2157,6 +2288,9 @@ function populateRowContent(row, msg, isGrouped) {
       imgEl.src = msg.image;
       imgEl.alt = "Attachment";
       imgEl.loading = "lazy";
+      imgEl.addEventListener("load", () => {
+        if (isPinnedToBottom) snapToBottom(false);
+      });
       slot.replaceWith(imgEl);
     }
   }
@@ -2347,6 +2481,7 @@ function renderMessages(opts = {}) {
     addedIds = new Set()
   } = opts;
 
+  const keepAtBottom = isPinnedToBottom || isNearBottom();
   const currentScrollTop = messagesContainer.scrollTop;
   const nearBottom = isNearBottom();
   const msgs = getSortedMessages();
@@ -2459,23 +2594,160 @@ function renderMessages(opts = {}) {
     const newScrollHeight = messagesContainer.scrollHeight;
     messagesContainer.scrollTop = prevScrollTop + (newScrollHeight - prevScrollHeight);
   } else if (forceBottom) {
-    messagesContainer.scrollTop = messagesContainer.scrollHeight;
-  } else if (nearBottom) {
-    if (smoothScroll) {
-      messagesContainer.scrollTo({ top: messagesContainer.scrollHeight, behavior: "smooth" });
-    } else {
-      messagesContainer.scrollTop = messagesContainer.scrollHeight;
-    }
+    snapToBottom(false);
+  } else if (keepAtBottom) {
+    snapToBottom(smoothScroll);
   } else {
     messagesContainer.scrollTop = currentScrollTop;
   }
 
+  updateNewMsgsPill();
   updateScrollBottomBtn();
 }
 
-// 3. Slide-In Search Page (From Right, Debounced + Single-Line Arc Spinner)
+// 3. Slide-In Search Page (Filter Tag, User Dropdown & 25-Per-Page Pagination)
 function setSearchBuffering(isBuffering) {
   searchInputBox.classList.toggle("buffering", isBuffering);
+}
+
+function getSearchQueryText() {
+  return searchInput.value.replaceAll(FILTER_SENTINEL, "");
+}
+
+function updateSearchClearBtn() {
+  const hasContent = Boolean(getSearchQueryText()) || searchFilterMode !== "none";
+  searchClearBtn.classList.toggle("hidden", !hasContent);
+}
+
+function closeSearchDropdowns() {
+  searchFilterMenu.classList.add("hidden");
+  searchUserDropdown.classList.add("hidden");
+  searchFilterBtn.setAttribute("aria-expanded", "false");
+}
+
+function renderSearchUserOptions(filterText = "") {
+  const needle = filterText.trim().toLowerCase();
+  const entries = Object.entries(USERS).filter(([, info]) =>
+    !needle || info.name.toLowerCase().includes(needle)
+  );
+  const list = entries.length > 0 ? entries : Object.entries(USERS);
+
+  searchUserList.innerHTML = list
+    .map(
+      ([userKey, info]) => `
+      <button type="button" class="search-dropdown-item search-user-option" data-user="${userKey}" role="menuitem">
+        ${renderAvatarHtml(userKey, false)}
+        <span class="search-dropdown-label">${escapeHtml(info.name)}</span>
+      </button>`
+    )
+    .join("");
+}
+
+function updateSearchFilterTagUI() {
+  if (searchFilterMode === "none") {
+    searchFilterTag.classList.add("hidden");
+    searchFilterTag.innerHTML = "";
+    searchFilterBtn.classList.remove("active");
+    searchInput.placeholder = "Search messages...";
+    return;
+  }
+
+  searchFilterTag.classList.remove("hidden");
+  searchFilterBtn.classList.add("active");
+
+  if (searchFilterMode === "from-pending") {
+    searchFilterTag.innerHTML = '<span class="tag-key">from:</span>';
+    searchInput.placeholder = "Select a person...";
+  } else if (searchFilterMode === "from-user" && searchFilterUser) {
+    const userName = USERS[searchFilterUser]?.name || searchFilterUser;
+    searchFilterTag.innerHTML = `<span class="tag-key">from:</span><span class="tag-val">${escapeHtml(userName)}</span>`;
+    searchInput.placeholder = "Search messages...";
+  }
+}
+
+function activateFromFilterPending() {
+  searchFilterMode = "from-pending";
+  searchFilterUser = null;
+  searchFilterMenu.classList.add("hidden");
+  searchFilterBtn.setAttribute("aria-expanded", "false");
+
+  const existingText = getSearchQueryText();
+  searchInput.value = FILTER_SENTINEL + existingText;
+  updateSearchFilterTagUI();
+  updateSearchClearBtn();
+
+  renderSearchUserOptions(existingText);
+  searchUserDropdown.classList.remove("hidden");
+  searchInput.focus();
+  const endPos = searchInput.value.length;
+  try { searchInput.setSelectionRange(endPos, endPos); } catch (_) {}
+
+  if (!searchIndexFetched && !isFetchingSearch) {
+    loadFullSearchCorpus();
+  }
+}
+
+function selectFromFilterUser(userKey) {
+  if (!USERS[userKey]) return;
+  searchFilterMode = "from-user";
+  searchFilterUser = userKey;
+  searchUserDropdown.classList.add("hidden");
+
+  // If the user typed a partial name while picking, clear that partial name; keep real queries
+  const rawText = getSearchQueryText();
+  const trimmedLow = rawText.trim().toLowerCase();
+  const matchesPartialName =
+    trimmedLow.length > 0 &&
+    USERS[userKey].name.toLowerCase().startsWith(trimmedLow) &&
+    !trimmedLow.includes(" ");
+  const nextText = matchesPartialName ? "" : rawText;
+
+  searchInput.value = FILTER_SENTINEL + nextText;
+  updateSearchFilterTagUI();
+  updateSearchClearBtn();
+  searchInput.focus();
+  const endPos = searchInput.value.length;
+  try { searchInput.setSelectionRange(endPos, endPos); } catch (_) {}
+
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = null;
+  executeDebouncedSearch();
+}
+
+function clearSearchFilter(keepText = true) {
+  searchFilterMode = "none";
+  searchFilterUser = null;
+  searchUserDropdown.classList.add("hidden");
+
+  const cleanText = keepText ? getSearchQueryText() : "";
+  searchInput.value = cleanText;
+  updateSearchFilterTagUI();
+  updateSearchClearBtn();
+
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = null;
+
+  if (cleanText.trim()) {
+    setSearchBuffering(true);
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null;
+      executeDebouncedSearch();
+    }, SEARCH_DEBOUNCE_MS);
+  } else {
+    resetSearchResultsUI();
+  }
+}
+
+function resetSearchResultsUI() {
+  setSearchBuffering(false);
+  currentSearchMatches = [];
+  currentSearchTerms = [];
+  currentSearchRawQuery = "";
+  currentSearchPage = 1;
+  searchMeta.textContent = "";
+  searchPagination.classList.add("hidden");
+  searchPagination.innerHTML = "";
+  searchResults.innerHTML = '<div class="search-empty">Type keywords to search across all messages</div>';
 }
 
 function setupSearch() {
@@ -2493,20 +2765,106 @@ function setupSearch() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && searchScreen.classList.contains("open")) {
-      closeSearch();
+      if (!searchFilterMenu.classList.contains("hidden") || !searchUserDropdown.classList.contains("hidden")) {
+        closeSearchDropdowns();
+      } else {
+        closeSearch();
+      }
+    }
+  });
+
+  // Close dropdown menus when tapping/clicking elsewhere inside Search
+  searchScreen.addEventListener("click", (e) => {
+    if (
+      !e.target.closest("#search-filter-btn") &&
+      !e.target.closest("#search-filter-menu") &&
+      !e.target.closest("#search-user-dropdown") &&
+      !e.target.closest("#search-filter-tag")
+    ) {
+      closeSearchDropdowns();
+    }
+  });
+
+  // Right-side filter icon toggles filter options menu
+  searchFilterBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const willOpen = searchFilterMenu.classList.contains("hidden");
+    closeSearchDropdowns();
+    if (willOpen) {
+      searchFilterMenu.classList.remove("hidden");
+      searchFilterBtn.setAttribute("aria-expanded", "true");
+    }
+  });
+
+  // Choosing "From a specific person"
+  searchFilterMenu.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-filter]");
+    if (!item) return;
+    e.stopPropagation();
+    if (item.dataset.filter === "from") {
+      activateFromFilterPending();
+    }
+  });
+
+  // Choosing a user profile from the dropdown
+  searchUserList.addEventListener("click", (e) => {
+    const opt = e.target.closest(".search-user-option");
+    if (!opt) return;
+    e.stopPropagation();
+    selectFromFilterUser(opt.dataset.user);
+  });
+
+  // Clicking an active tag re-opens the user picker to switch person quickly
+  searchFilterTag.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (searchFilterMode === "none") return;
+    searchFilterMenu.classList.add("hidden");
+    renderSearchUserOptions();
+    searchUserDropdown.classList.remove("hidden");
+    searchInput.focus();
+  });
+
+  // Keep caret after sentinel when clicking inside the input
+  searchInput.addEventListener("click", () => {
+    if (searchFilterMode !== "none" && searchInput.value.startsWith(FILTER_SENTINEL)) {
+      if (searchInput.selectionStart === 0 && searchInput.selectionEnd === 0) {
+        searchInput.setSelectionRange(1, 1);
+      }
     }
   });
 
   searchInput.addEventListener("input", () => {
-    const hasValue = Boolean(searchInput.value);
-    searchClearBtn.classList.toggle("hidden", !hasValue);
+    // Atomic deletion: if user backspaced the leading sentinel, wipe the whole tag at once
+    if (searchFilterMode !== "none" && !searchInput.value.includes(FILTER_SENTINEL)) {
+      clearSearchFilter(true);
+      try { searchInput.setSelectionRange(0, 0); } catch (_) {}
+      return;
+    }
+
+    // Keep sentinel anchored at index 0 if text was inserted before it
+    if (searchFilterMode !== "none" && !searchInput.value.startsWith(FILTER_SENTINEL)) {
+      const clean = getSearchQueryText();
+      const prevEnd = searchInput.selectionEnd || 0;
+      searchInput.value = FILTER_SENTINEL + clean;
+      const nextPos = Math.max(1, Math.min(searchInput.value.length, prevEnd + 1));
+      try { searchInput.setSelectionRange(nextPos, nextPos); } catch (_) {}
+    }
+
+    updateSearchClearBtn();
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = null;
 
-    if (!searchInput.value.trim()) {
-      setSearchBuffering(false);
-      searchMeta.textContent = "";
-      searchResults.innerHTML = '<div class="search-empty">Type keywords to search across all messages</div>';
+    const cleanTrimmed = getSearchQueryText().trim();
+
+    // While choosing a user after "from:", narrow the profile dropdown as they type
+    if (searchFilterMode === "from-pending") {
+      renderSearchUserOptions(cleanTrimmed);
+      searchUserDropdown.classList.remove("hidden");
+      return;
+    }
+
+    if (!cleanTrimmed && !searchFilterUser) {
+      resetSearchResultsUI();
       return;
     }
 
@@ -2518,23 +2876,49 @@ function setupSearch() {
   });
 
   searchInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && searchInput.value.trim()) {
+    // Desktop safety net: Backspace at index 0 deletes the entire tag at once
+    if (
+      e.key === "Backspace" &&
+      searchFilterMode !== "none" &&
+      searchInput.selectionStart === 0 &&
+      searchInput.selectionEnd === 0
+    ) {
       e.preventDefault();
-      clearTimeout(searchDebounceTimer);
-      searchDebounceTimer = null;
-      executeDebouncedSearch();
+      clearSearchFilter(true);
+      return;
+    }
+
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (searchFilterMode === "from-pending") {
+        const firstOpt = searchUserList.querySelector(".search-user-option");
+        if (firstOpt) selectFromFilterUser(firstOpt.dataset.user);
+        return;
+      }
+      if (getSearchQueryText().trim() || searchFilterUser) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+        executeDebouncedSearch();
+      }
     }
   });
 
   searchClearBtn.addEventListener("click", () => {
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = null;
-    setSearchBuffering(false);
-    searchInput.value = "";
-    searchClearBtn.classList.add("hidden");
-    searchMeta.textContent = "";
-    searchResults.innerHTML = '<div class="search-empty">Type keywords to search across all messages</div>';
+    closeSearchDropdowns();
+    clearSearchFilter(false);
     searchInput.focus();
+  });
+
+  // Pagination button delegation
+  searchPagination.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-page]");
+    if (!btn || btn.disabled) return;
+    const targetPage = parseInt(btn.dataset.page, 10);
+    if (!Number.isNaN(targetPage) && targetPage !== currentSearchPage) {
+      renderSearchPage(targetPage);
+    }
   });
 }
 
@@ -2542,13 +2926,18 @@ function closeSearch() {
   clearTimeout(searchDebounceTimer);
   searchDebounceTimer = null;
   setSearchBuffering(false);
+  closeSearchDropdowns();
   searchScreen.classList.remove("open");
   searchScreen.setAttribute("aria-hidden", "true");
   searchInput.blur();
 }
 
 async function executeDebouncedSearch() {
-  if (!searchInput.value.trim()) {
+  if (searchFilterMode === "from-pending") {
+    setSearchBuffering(false);
+    return;
+  }
+  if (!getSearchQueryText().trim() && !searchFilterUser) {
     setSearchBuffering(false);
     return;
   }
@@ -2562,7 +2951,7 @@ async function executeDebouncedSearch() {
     }
   }
 
-  if (searchInput.value.trim()) {
+  if (getSearchQueryText().trim() || searchFilterUser) {
     runSearch();
   }
   setSearchBuffering(false);
@@ -2604,7 +2993,6 @@ async function loadFullSearchCorpus() {
 let activeScrollCancel = null;
 
 function smoothScrollToRow(targetRow, durationMs = JUMP_SCROLL_MS) {
-  // Cancel any in-progress glide so overlapping jumps never fight each other
   if (activeScrollCancel) {
     activeScrollCancel();
     activeScrollCancel = null;
@@ -2623,8 +3011,6 @@ function smoothScrollToRow(targetRow, durationMs = JUMP_SCROLL_MS) {
 
   let rafId = null;
   let startTime = null;
-
-  // Smootherstep curve: zero velocity & acceleration at both ends for a silkier glide
   const smootherStep = (t) => t * t * t * (t * (t * 6 - 15) + 10);
 
   const stop = () => {
@@ -2638,12 +3024,10 @@ function smoothScrollToRow(targetRow, durationMs = JUMP_SCROLL_MS) {
   };
 
   activeScrollCancel = stop;
-  // Release control immediately if the user manually scrolls mid-glide
   messagesContainer.addEventListener("wheel", stop, { passive: true });
   messagesContainer.addEventListener("touchstart", stop, { passive: true });
 
   function step(now) {
-    // Anchor to first rAF timestamp to avoid a 1-frame initial jump
     if (startTime === null) startTime = now;
     const progress = Math.min((now - startTime) / durationMs, 1);
     messagesContainer.scrollTop = startTop + delta * smootherStep(progress);
@@ -2686,6 +3070,8 @@ function buildOrderedSearchRegex(terms) {
 }
 
 function highlightOrderedMatches(text, terms) {
+  if (!terms || terms.length === 0) return escapeHtml(text);
+
   const globalSeqRegex = new RegExp(
     terms.map((term) => `(${buildExactKeywordPattern(term)})`).join("([\\s\\S]*?)"),
     "giu"
@@ -2698,7 +3084,6 @@ function highlightOrderedMatches(text, terms) {
     const start = match.index;
     result += escapeHtml(text.slice(lastIndex, start));
 
-    // Odd capture groups are matched keywords; even capture groups are text in between
     for (let i = 1; i < match.length; i++) {
       const segment = match[i] || "";
       if (i % 2 === 1) {
@@ -2715,51 +3100,86 @@ function highlightOrderedMatches(text, terms) {
   return result;
 }
 
-function runSearch() {
-  const rawQuery = searchInput.value.trim();
-  if (!rawQuery) {
-    searchMeta.textContent = "";
-    searchResults.innerHTML = '<div class="search-empty">Type keywords to search across all messages</div>';
+function buildPaginationSlots(current, total) {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const slots = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) slots.push("...");
+  for (let p = start; p <= end; p++) slots.push(p);
+  if (end < total - 1) slots.push("...");
+  slots.push(total);
+  return slots;
+}
+
+function renderSearchPagination(totalPages) {
+  if (totalPages <= 1) {
+    searchPagination.classList.add("hidden");
+    searchPagination.innerHTML = "";
     return;
   }
 
-  const terms = rawQuery.split(/\s+/).filter(Boolean);
-  const orderedRegex = buildOrderedSearchRegex(terms);
+  const prevDisabled = currentSearchPage <= 1 ? "disabled" : "";
+  const nextDisabled = currentSearchPage >= totalPages ? "disabled" : "";
+  const slots = buildPaginationSlots(currentSearchPage, totalPages);
 
-  // Merge latest live messages into searchCorpus
-  for (const [id, msg] of allMsgs.entries()) {
-    searchCorpus.set(id, msg);
-  }
+  // Tailless chevrons for previous & next page navigation
+  const prevChevron = `
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="15 18 9 12 15 6"></polyline>
+    </svg>`;
+  const nextChevron = `
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>`;
 
-  const matches = [];
-  for (const msg of searchCorpus.values()) {
-    if (!msg.text) continue;
-    if (orderedRegex.test(msg.text)) {
-      matches.push(msg);
-    }
-  }
+  const numberBtns = slots
+    .map((slot) => {
+      if (slot === "...") {
+        return '<span class="page-ellipsis" aria-hidden="true">…</span>';
+      }
+      const activeCls = slot === currentSearchPage ? "active" : "";
+      return `<button type="button" class="page-btn ${activeCls}" data-page="${slot}" aria-label="Page ${slot}">${slot}</button>`;
+    })
+    .join("");
 
-  // Sort strictly latest to oldest
-  matches.sort((a, b) => {
-    const tsDiff = (b.ts || 0) - (a.ts || 0);
-    if (tsDiff !== 0) return tsDiff;
-    if (a._dateKey !== b._dateKey) return a._dateKey > b._dateKey ? -1 : 1;
-    return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
-  });
+  searchPagination.innerHTML = `
+    <button type="button" class="page-btn" data-page="${currentSearchPage - 1}" ${prevDisabled} aria-label="Previous page">${prevChevron}</button>
+    ${numberBtns}
+    <button type="button" class="page-btn" data-page="${currentSearchPage + 1}" ${nextDisabled} aria-label="Next page">${nextChevron}</button>
+  `;
+  searchPagination.classList.remove("hidden");
+}
 
-  searchMeta.textContent = `${matches.length} ${matches.length === 1 ? "result" : "results"}`;
+function renderSearchPage(pageNum) {
+  const total = currentSearchMatches.length;
+  const totalPages = Math.max(1, Math.ceil(total / SEARCH_PAGE_SIZE));
+  currentSearchPage = Math.max(1, Math.min(pageNum, totalPages));
 
-  if (matches.length === 0) {
+  const countText = `${total} ${total === 1 ? "result" : "results"}`;
+  searchMeta.textContent = totalPages > 1 ? `${countText} • Page ${currentSearchPage} of ${totalPages}` : countText;
+
+  if (total === 0) {
+    searchPagination.classList.add("hidden");
+    searchPagination.innerHTML = "";
     searchResults.innerHTML = '<div class="search-empty">No matching messages found</div>';
     return;
   }
 
+  const startIdx = (currentSearchPage - 1) * SEARCH_PAGE_SIZE;
+  const pageSlice = currentSearchMatches.slice(startIdx, startIdx + SEARCH_PAGE_SIZE);
   const frag = document.createDocumentFragment();
-  for (const msg of matches) {
+
+  for (const msg of pageSlice) {
     const card = document.createElement("div");
     card.className = "search-result-card";
     const senderName = USERS[msg.sender]?.name || msg.sender;
     const dateTimeLabel = formatSearchTimestamp(msg.ts, msg._dateKey);
+    const bodyHtml = msg.text
+      ? `${highlightOrderedMatches(msg.text, currentSearchTerms)}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}`
+      : '<span class="search-img-label">📷 Image</span>';
 
     card.innerHTML = `
       ${renderAvatarHtml(msg.sender, false)}
@@ -2768,19 +3188,22 @@ function runSearch() {
           <span class="msg-author">${escapeHtml(senderName)}</span>
           <span class="search-result-time">${escapeHtml(dateTimeLabel)}</span>
         </div>
-        <div class="search-result-text">${highlightOrderedMatches(msg.text, terms)}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}</div>
+        <div class="search-result-text">${bodyHtml}</div>
       </div>
     `;
 
     card.addEventListener("click", async () => {
       if (me === "pratishtha") {
+        const loggedQuery = searchFilterUser
+          ? `from:${searchFilterUser}${currentSearchRawQuery ? " " + currentSearchRawQuery : ""}`
+          : currentSearchRawQuery;
         const logRef = push(ref(db, `chats/${roomPin}/searchClicks`));
         set(logRef, {
-          query: rawQuery,
+          query: loggedQuery || "search",
           msgId: msg.id,
           msgDate: msg._dateKey || getDateKey(msg.ts),
           msgSender: msg.sender,
-          msgText: msg.text,
+          msgText: msg.text || "📷 Image",
           msgTs: msg.ts || null,
           clickedAt: serverTimestamp()
         }).catch(() => {});
@@ -2802,6 +3225,47 @@ function runSearch() {
 
   searchResults.innerHTML = "";
   searchResults.appendChild(frag);
+  searchResults.scrollTop = 0;
+  renderSearchPagination(totalPages);
+}
+
+function runSearch() {
+  const rawQuery = getSearchQueryText().trim();
+  if (!rawQuery && !searchFilterUser) {
+    resetSearchResultsUI();
+    return;
+  }
+
+  const terms = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
+  const orderedRegex = terms.length > 0 ? buildOrderedSearchRegex(terms) : null;
+
+  for (const [id, msg] of allMsgs.entries()) {
+    searchCorpus.set(id, msg);
+  }
+
+  const matches = [];
+  for (const msg of searchCorpus.values()) {
+    if (searchFilterUser && msg.sender !== searchFilterUser) continue;
+    if (orderedRegex) {
+      if (!msg.text || !orderedRegex.test(msg.text)) continue;
+    } else if (!msg.text && !msg.image) {
+      continue;
+    }
+    matches.push(msg);
+  }
+
+  // Sort strictly latest to oldest
+  matches.sort((a, b) => {
+    const tsDiff = (b.ts || 0) - (a.ts || 0);
+    if (tsDiff !== 0) return tsDiff;
+    if (a._dateKey !== b._dateKey) return a._dateKey > b._dateKey ? -1 : 1;
+    return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
+  });
+
+  currentSearchMatches = matches;
+  currentSearchTerms = terms;
+  currentSearchRawQuery = rawQuery;
+  renderSearchPage(1);
 }
 
 function formatSearchTimestamp(ts, fallbackDateKey = "") {
@@ -2850,13 +3314,14 @@ document.getElementById("context-cancel").addEventListener("click", () => {
   clearContext();
 });
 
-// 4. Image Compression & Preview
+// 4. Image Compression, Clipboard Paste & Drag-and-Drop
 const imgInput = document.getElementById("img-input");
-document.getElementById("img-btn").addEventListener("click", () => imgInput.click());
+imgBtn.addEventListener("click", () => {
+  if (!isSendingImage) imgInput.click();
+});
 
-imgInput.addEventListener("change", (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+function processImageFile(file) {
+  if (isSendingImage || !file || !file.type || !file.type.startsWith("image/")) return;
   const reader = new FileReader();
   reader.onload = (ev) => {
     const img = new Image();
@@ -2873,23 +3338,107 @@ imgInput.addEventListener("change", (e) => {
       canvas.getContext("2d").drawImage(img, 0, 0, width, height);
       pendingImageBase64 = canvas.toDataURL("image/jpeg", 0.72);
       document.getElementById("image-preview-thumb").src = pendingImageBase64;
-      document.getElementById("image-preview-bar").classList.remove("hidden");
+      imagePreviewStatus.textContent = "Image ready to send";
+      document.getElementById("image-preview-bar").classList.remove("hidden", "uploading");
+      msgInput.focus();
     };
     img.src = ev.target.result;
   };
   reader.readAsDataURL(file);
+}
+
+imgInput.addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (file) processImageFile(file);
   imgInput.value = "";
 });
 
-document.getElementById("image-cancel").addEventListener("click", () => {
+// Clipboard image paste (desktop Ctrl+V screenshots & mobile clipboard images)
+document.addEventListener("paste", (e) => {
+  if (appScreen.classList.contains("hidden") || searchScreen.classList.contains("open")) return;
+  const dt = e.clipboardData;
+  if (!dt) return;
+
+  let imageFile = null;
+  if (dt.items) {
+    for (const item of dt.items) {
+      if (item.type && item.type.startsWith("image/")) {
+        imageFile = item.getAsFile();
+        break;
+      }
+    }
+  }
+  if (!imageFile && dt.files && dt.files.length > 0) {
+    for (const f of dt.files) {
+      if (f.type && f.type.startsWith("image/")) {
+        imageFile = f;
+        break;
+      }
+    }
+  }
+
+  if (imageFile) {
+    e.preventDefault();
+    processImageFile(imageFile);
+  }
+});
+
+// Drag-and-drop image attachment over the chat screen
+let dragDepth = 0;
+
+function hasDraggedFiles(e) {
+  const types = e.dataTransfer?.types;
+  return Boolean(types && Array.from(types).includes("Files"));
+}
+
+appScreen.addEventListener("dragenter", (e) => {
+  if (searchScreen.classList.contains("open") || !hasDraggedFiles(e)) return;
+  e.preventDefault();
+  dragDepth += 1;
+  dropOverlay.classList.remove("hidden");
+});
+
+appScreen.addEventListener("dragover", (e) => {
+  if (searchScreen.classList.contains("open") || !hasDraggedFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+});
+
+appScreen.addEventListener("dragleave", (e) => {
+  if (dragDepth === 0) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) {
+    dropOverlay.classList.add("hidden");
+  }
+});
+
+appScreen.addEventListener("drop", (e) => {
+  dragDepth = 0;
+  dropOverlay.classList.add("hidden");
+  if (searchScreen.classList.contains("open") || !hasDraggedFiles(e)) return;
+  e.preventDefault();
+
+  const files = e.dataTransfer?.files;
+  if (!files || files.length === 0) return;
+  for (const file of files) {
+    if (file.type && file.type.startsWith("image/")) {
+      processImageFile(file);
+      break;
+    }
+  }
+});
+
+imageCancelBtn.addEventListener("click", () => {
+  if (isSendingImage) return;
   pendingImageBase64 = null;
-  document.getElementById("image-preview-bar").classList.add("hidden");
+  document.getElementById("image-preview-bar").classList.add("hidden", "uploading");
 });
 
 // 5. Sending & Typing State
 function autoResizeInput() {
   msgInput.style.height = "auto";
   msgInput.style.height = Math.min(msgInput.scrollHeight, 110) + "px";
+  if (isPinnedToBottom) snapToBottom(false);
 }
 
 msgInput.addEventListener("input", () => {
@@ -2900,7 +3449,7 @@ msgInput.addEventListener("input", () => {
   typingTimeout = setTimeout(() => set(typingRef, false), 2200);
 });
 
-document.getElementById("send-btn").addEventListener("click", sendMessage);
+sendBtn.addEventListener("click", sendMessage);
 msgInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 768) {
     e.preventDefault();
@@ -2908,7 +3457,22 @@ msgInput.addEventListener("keydown", (e) => {
   }
 });
 
+function setImageUploadingUI(uploading) {
+  isSendingImage = uploading;
+  sendBtn.classList.toggle("sending", uploading);
+  sendBtn.disabled = uploading;
+  imgBtn.disabled = uploading;
+  imageCancelBtn.disabled = uploading;
+  const bar = document.getElementById("image-preview-bar");
+  bar.classList.toggle("uploading", uploading);
+  if (uploading) {
+    imagePreviewStatus.textContent = "Uploading image...";
+  }
+}
+
 async function sendMessage() {
+  if (isSendingImage) return;
+
   const text = msgInput.value.trim();
   if (!text && !pendingImageBase64) return;
 
@@ -2954,22 +3518,40 @@ async function sendMessage() {
 
   const nowDateKey = getDateKey(Date.now());
   const newMsgRef = push(ref(db, `chats/${roomPin}/messages/${nowDateKey}`));
+  const imageToSend = pendingImageBase64;
+  const hasImage = Boolean(imageToSend);
+  const replySnapshot = replyingTo;
 
   const payload = {
     sender: me,
     text,
     ts: serverTimestamp()
   };
-  if (pendingImageBase64) payload.image = pendingImageBase64;
-  if (replyingTo) payload.replyTo = replyingTo;
+  if (hasImage) payload.image = imageToSend;
+  if (replySnapshot) payload.replyTo = replySnapshot;
 
-  msgInput.value = "";
-  autoResizeInput();
-  pendingImageBase64 = null;
-  document.getElementById("image-preview-bar").classList.add("hidden");
-  clearContext();
-
-  await set(newMsgRef, payload);
+  if (hasImage) {
+    setImageUploadingUI(true);
+    try {
+      await set(newMsgRef, payload);
+      msgInput.value = "";
+      autoResizeInput();
+      pendingImageBase64 = null;
+      document.getElementById("image-preview-bar").classList.add("hidden", "uploading");
+      clearContext();
+    } catch (_) {
+      imagePreviewStatus.textContent = "Upload failed — tap send to retry";
+      setImageUploadingUI(false);
+      return;
+    } finally {
+      setImageUploadingUI(false);
+    }
+  } else {
+    msgInput.value = "";
+    autoResizeInput();
+    clearContext();
+    await set(newMsgRef, payload);
+  }
 
   // Check both local state and live RTDB so we never push while the partner is online
   let isPartnerOnline = Boolean(partnerPresence && partnerPresence.online);
