@@ -1703,7 +1703,7 @@ function setupAvatars() {
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions();
     }
-    if (searchScreen.classList.contains("open") && (getSearchQueryText().trim() || searchFilterUser) && !searchDebounceTimer) {
+    if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
       runSearch();
     }
   });
@@ -1912,7 +1912,7 @@ function setupMessagesStream() {
     });
     updateNewMsgsPill();
 
-    if (searchScreen.classList.contains("open") && (getSearchQueryText().trim() || searchFilterUser) && !searchDebounceTimer) {
+    if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
       runSearch();
     }
     initialLoadDone = true;
@@ -2711,7 +2711,13 @@ function selectFromFilterUser(userKey) {
 
   clearTimeout(searchDebounceTimer);
   searchDebounceTimer = null;
-  executeDebouncedSearch();
+
+  // Only run search right away if keywords are already typed; otherwise wait for text
+  if (nextText.trim()) {
+    executeDebouncedSearch();
+  } else {
+    resetSearchResultsUI();
+  }
 }
 
 function clearSearchFilter(keepText = true) {
@@ -2747,7 +2753,10 @@ function resetSearchResultsUI() {
   searchMeta.textContent = "";
   searchPagination.classList.add("hidden");
   searchPagination.innerHTML = "";
-  searchResults.innerHTML = '<div class="search-empty">Type keywords to search across all messages</div>';
+  const emptyPrompt = searchFilterUser
+    ? `Type keywords to search messages from ${escapeHtml(USERS[searchFilterUser]?.name || searchFilterUser)}`
+    : "Type keywords to search across all messages";
+  searchResults.innerHTML = `<div class="search-empty">${emptyPrompt}</div>`;
 }
 
 function setupSearch() {
@@ -2863,7 +2872,7 @@ function setupSearch() {
       return;
     }
 
-    if (!cleanTrimmed && !searchFilterUser) {
+    if (!cleanTrimmed) {
       resetSearchResultsUI();
       return;
     }
@@ -2895,7 +2904,7 @@ function setupSearch() {
         if (firstOpt) selectFromFilterUser(firstOpt.dataset.user);
         return;
       }
-      if (getSearchQueryText().trim() || searchFilterUser) {
+      if (getSearchQueryText().trim()) {
         clearTimeout(searchDebounceTimer);
         searchDebounceTimer = null;
         executeDebouncedSearch();
@@ -2933,11 +2942,7 @@ function closeSearch() {
 }
 
 async function executeDebouncedSearch() {
-  if (searchFilterMode === "from-pending") {
-    setSearchBuffering(false);
-    return;
-  }
-  if (!getSearchQueryText().trim() && !searchFilterUser) {
+  if (searchFilterMode === "from-pending" || !getSearchQueryText().trim()) {
     setSearchBuffering(false);
     return;
   }
@@ -2951,7 +2956,7 @@ async function executeDebouncedSearch() {
     }
   }
 
-  if (getSearchQueryText().trim() || searchFilterUser) {
+  if (getSearchQueryText().trim()) {
     runSearch();
   }
   setSearchBuffering(false);
@@ -3231,7 +3236,7 @@ function renderSearchPage(pageNum) {
 
 function runSearch() {
   const rawQuery = getSearchQueryText().trim();
-  if (!rawQuery && !searchFilterUser) {
+  if (!rawQuery) {
     resetSearchResultsUI();
     return;
   }
