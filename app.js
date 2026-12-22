@@ -59,6 +59,35 @@ let ignoreScrollUnpinUntil = 0;
 let lastMessagesHeight = 0;
 let scrolledUpNewCount = 0;
 let isSendingImage = false;
+let restingViewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+let lastViewportWidth = window.innerWidth;
+let softKeyboardWasOpen = false;
+
+function getViewportHeight() {
+  return window.visualViewport ? window.visualViewport.height : window.innerHeight;
+}
+
+function isSoftKeyboardOpen() {
+  const curH = getViewportHeight();
+  const curW = window.innerWidth;
+  if (Math.abs(curW - lastViewportWidth) > 50) {
+    lastViewportWidth = curW;
+    restingViewportHeight = curH;
+  } else if (curH > restingViewportHeight) {
+    restingViewportHeight = curH;
+  }
+  return restingViewportHeight - curH > 120;
+}
+
+function syncKeyboardState() {
+  const openNow = isSoftKeyboardOpen();
+  // Blur msgInput when the user hides the mobile keyboard (Back / Down button)
+  // so tapping messages later never mistakes it for an open keyboard
+  if (softKeyboardWasOpen && !openNow && document.activeElement === msgInput) {
+    msgInput.blur();
+  }
+  softKeyboardWasOpen = openNow;
+}
 
 // Pagination, Message Store & Incremental DOM Registry
 const allMsgs = new Map();
@@ -2050,6 +2079,7 @@ function setupMessagesStream() {
 
   // Keep pinned to bottom when mobile keyboard opens, typing bar shows, or composer grows
   const keepBottomOnResize = () => {
+    syncKeyboardState();
     lastMessagesHeight = messagesContainer.clientHeight;
     if (isPinnedToBottom) {
       snapToBottom(false);
@@ -2413,7 +2443,7 @@ function createMessageRow(msgId) {
   let isSwiping = false;
   let swipeCancelled = false;
   let wasReady = false;
-  let inputWasFocused = false;
+  let keepKeyboardOnTap = false;
 
   row.addEventListener("touchstart", (e) => {
     const slideWrap = row.querySelector(".msg-slide-wrap");
@@ -2425,7 +2455,7 @@ function createMessageRow(msgId) {
     isSwiping = false;
     swipeCancelled = false;
     wasReady = false;
-    inputWasFocused = document.activeElement === msgInput;
+    keepKeyboardOnTap = document.activeElement === msgInput && isSoftKeyboardOpen();
     slideWrap.style.transition = "none";
     replyBadge.style.transition = "background 0.15s ease, color 0.15s ease, border-color 0.15s ease";
   }, { passive: true });
@@ -2442,11 +2472,15 @@ function createMessageRow(msgId) {
     if (!isSwiping) {
       if (dy > 12 && dy > Math.abs(dx)) {
         swipeCancelled = true;
-        inputWasFocused = false;
+        keepKeyboardOnTap = false;
         return;
       }
-      if (dx < -16 && Math.abs(dx) > dy * 1.4) {
+      if (dx < -10 && Math.abs(dx) > dy * 1.2) {
         isSwiping = true;
+        keepKeyboardOnTap = false;
+        if (selectedMsgId) setSelectedRow(null);
+      } else {
+        return;
       }
     }
 
@@ -2492,22 +2526,30 @@ function createMessageRow(msgId) {
     isSwiping = false;
   });
 
-  // Prevent tapping a message or its action bar from blurring the open keyboard
-  row.addEventListener("mousedown", (e) => {
-    const shouldKeepFocus =
-      (document.activeElement === msgInput || inputWasFocused) &&
-      !e.target.closest("a, .msg-avatar.mine, .reply-context-row") &&
-      (!isHoverDevice() || e.target.closest(".action-bar, .reaction-pill"));
+  row.addEventListener("touchcancel", () => {
+    keepKeyboardOnTap = false;
+  }, { passive: true });
 
-    if (shouldKeepFocus) {
+  // Prevent tapping a message or its action bar from blurring an already-open keyboard
+  row.addEventListener("mousedown", (e) => {
+    const canKeepOnTouch = !isHoverDevice() && keepKeyboardOnTap;
+    const canKeepOnDesktop =
+      isHoverDevice() &&
+      document.activeElement === msgInput &&
+      Boolean(e.target.closest(".action-bar, .reaction-pill"));
+
+    if (
+      (canKeepOnTouch || canKeepOnDesktop) &&
+      !e.target.closest("a, .msg-avatar.mine, .reply-context-row")
+    ) {
       e.preventDefault();
     }
   });
 
   // Click / Tap handlers
   row.addEventListener("click", (e) => {
-    const keepKeyboard = inputWasFocused;
-    inputWasFocused = false;
+    const keepKeyboard = keepKeyboardOnTap;
+    keepKeyboardOnTap = false;
 
     const currentMsg = allMsgs.get(msgId);
     if (!currentMsg) return;
