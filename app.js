@@ -28,7 +28,7 @@ function getDisplayName(userKey) {
   return custom || USERS[userKey]?.name || userKey;
 }
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
-const LIVE_DATE_BUCKETS = 3;
+const LIVE_DATE_BUCKETS = 2;
 const OLDER_DATE_BUCKETS = 2;
 const SEARCH_DEBOUNCE_MS = 1000;
 const SEARCH_PAGE_SIZE = 25;
@@ -1634,14 +1634,14 @@ async function startChat() {
   document.getElementById("partner-name").textContent = USERS[partner].name;
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
-  await setupPresence();
+  // Start fetching texts first so nothing delays the initial stream
+  setupMessagesStream();
   setupAvatars();
   setupNicknames();
-  setupMessagesStream();
+  setupPresence();
   setupSearch();
-
   if (isStandaloneApp()) {
-    setupPushNotifications();
+    setupPushNotifications(); // Intentionally not awaited
   }
 }
 
@@ -1742,7 +1742,9 @@ async function setupPresence() {
 function setupAvatars() {
   onValue(ref(db, `chats/${roomPin}/avatars`), (snap) => {
     avatars = snap.val() || {};
-    renderMessages();
+    if (allMsgs.size > 0) {
+      renderMessages();
+    }
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions();
     }
@@ -1787,7 +1789,9 @@ function setupNicknames() {
       document.getElementById("context-label").textContent = `Replying to ${getDisplayName(replyingTo.sender)}`;
     }
 
-    renderMessages();
+    if (allMsgs.size > 0) {
+      renderMessages();
+    }
 
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions(searchFilterMode === "from-pending" ? getSearchQueryText() : "");
@@ -2044,7 +2048,18 @@ function setupMessagesStream() {
     if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
       runSearch();
     }
+    const wasFirstLoad = !initialLoadDone;
     initialLoadDone = true;
+
+    // If the latest 2 days don't fill the screen, quietly pull one older batch in the background
+    if (
+      wasFirstLoad &&
+      hasMoreHistory &&
+      !isLoadingHistory &&
+      messagesContainer.scrollHeight <= messagesContainer.clientHeight + 80
+    ) {
+      loadOlderMessages();
+    }
   });
 
   // Release programmatic scroll lock immediately if user manually scrolls
