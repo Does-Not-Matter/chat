@@ -2355,7 +2355,12 @@ function populateRowContent(row, msg, isGrouped) {
   const ownBtns = msg.sender === me && msg.text
     ? '<button type="button" data-act="edit">Edit</button>'
     : "";
-  const actionBarHtml = `<div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>`;
+  const actionBarHtml = `
+    <div class="action-bar-wrap">
+      <div class="action-bar-clip">
+        <div class="action-bar">${emojiBtns}<button type="button" data-act="reply">Reply</button>${ownBtns}</div>
+      </div>
+    </div>`;
 
   row.innerHTML = `
     <div class="swipe-reply-badge" aria-hidden="true">
@@ -2542,8 +2547,15 @@ function setSelectedRow(nextId) {
   }
 }
 
-// Close open message action bar when tapping/clicking anywhere outside the selected row
+// Close right away when tapping outside the chat list (composer, input, topbar)
 document.addEventListener("pointerdown", (e) => {
+  if (selectedMsgId && !e.target.closest("#messages-container")) {
+    setSelectedRow(null);
+  }
+});
+
+// Close on release inside the chat list so rows below don't shift mid-tap
+document.addEventListener("click", (e) => {
   if (selectedMsgId && !e.target.closest(".msg-row.selected")) {
     setSelectedRow(null);
   }
