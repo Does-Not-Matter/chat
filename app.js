@@ -23,6 +23,10 @@ const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
   pratishtha: { name: "Pratishtha", color: "#0d9488" }
 };
+function getDisplayName(userKey) {
+  const custom = typeof nicknames[userKey] === "string" ? nicknames[userKey].trim() : "";
+  return custom || USERS[userKey]?.name || userKey;
+}
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
 const LIVE_DATE_BUCKETS = 3;
 const OLDER_DATE_BUCKETS = 2;
@@ -42,6 +46,7 @@ let partner = me === "abhi" ? "pratishtha" : "abhi";
 let partnerPresence = {};
 let partnerToken = null;
 let avatars = {};
+let nicknames = {};
 let unreadCutoffTs = null;
 let latestMsgTs = 0;
 let selectedMsgId = null;
@@ -103,6 +108,14 @@ const imagePreviewStatus = document.getElementById("image-preview-status");
 const imgBtn = document.getElementById("img-btn");
 const imageCancelBtn = document.getElementById("image-cancel");
 const sendBtn = document.getElementById("send-btn");
+const partnerNicknameBtn = document.getElementById("partner-nickname-btn");
+const nicknameModal = document.getElementById("nickname-modal");
+const nicknameModalSub = document.getElementById("nickname-modal-sub");
+const nicknameInput = document.getElementById("nickname-input");
+const nicknameError = document.getElementById("nickname-error");
+const nicknameResetBtn = document.getElementById("nickname-reset-btn");
+const nicknameCancelBtn = document.getElementById("nickname-cancel-btn");
+const nicknameSaveBtn = document.getElementById("nickname-save-btn");
 
 // Search DOM Elements
 const searchScreen = document.getElementById("search-screen");
@@ -1594,6 +1607,7 @@ async function startChat() {
 
   await setupPresence();
   setupAvatars();
+  setupNicknames();
   setupMessagesStream();
   setupSearch();
 
@@ -1730,6 +1744,92 @@ function setupAvatars() {
     };
     reader.readAsDataURL(file);
     avatarInput.value = "";
+  });
+}
+
+// Live Nicknames Sync & Partner Nickname Editor (each user sets the other's nickname)
+function setupNicknames() {
+  onValue(ref(db, `chats/${roomPin}/nicknames`), (snap) => {
+    nicknames = snap.val() || {};
+
+    // Keep topbar title as real name; update in-chat typing bar, reply bar, messages & search
+    document.getElementById("typing-text").textContent = `${getDisplayName(partner)} is typing...`;
+    if (replyingTo) {
+      document.getElementById("context-label").textContent = `Replying to ${getDisplayName(replyingTo.sender)}`;
+    }
+
+    renderMessages();
+
+    if (!searchUserDropdown.classList.contains("hidden")) {
+      renderSearchUserOptions(searchFilterMode === "from-pending" ? getSearchQueryText() : "");
+    }
+    if (searchFilterMode === "from-user") {
+      updateSearchFilterTagUI();
+    }
+    if (searchScreen.classList.contains("open")) {
+      if (getSearchQueryText().trim() && !searchDebounceTimer) {
+        runSearch();
+      } else if (!getSearchQueryText().trim() && searchFilterUser) {
+        resetSearchResultsUI();
+      }
+    }
+  });
+
+  const openNicknameModal = () => {
+    setSelectedRow(null);
+    const currentNick = typeof nicknames[partner] === "string" ? nicknames[partner].trim() : "";
+    nicknameModalSub.textContent = `Change how ${USERS[partner].name} appears in chat`;
+    nicknameInput.value = currentNick;
+    nicknameInput.placeholder = USERS[partner].name;
+    nicknameError.textContent = "";
+    nicknameResetBtn.classList.toggle("hidden", !currentNick);
+    nicknameModal.classList.remove("hidden");
+    nicknameModal.setAttribute("aria-hidden", "false");
+    setTimeout(() => {
+      nicknameInput.focus();
+      nicknameInput.select();
+    }, 40);
+  };
+
+  const closeNicknameModal = () => {
+    nicknameModal.classList.add("hidden");
+    nicknameModal.setAttribute("aria-hidden", "true");
+    nicknameInput.blur();
+  };
+
+  const savePartnerNickname = async (nextRaw) => {
+    const trimmed = nextRaw.trim().slice(0, 32);
+    // Clearing the field or typing their real name resets the nickname back to default
+    const valueToStore = !trimmed || trimmed === USERS[partner].name ? null : trimmed;
+
+    nicknameSaveBtn.disabled = true;
+    nicknameError.textContent = "";
+    try {
+      await set(ref(db, `chats/${roomPin}/nicknames/${partner}`), valueToStore);
+      closeNicknameModal();
+    } catch (_) {
+      nicknameError.textContent = "Could not save nickname.";
+    } finally {
+      nicknameSaveBtn.disabled = false;
+    }
+  };
+
+  partnerNicknameBtn.addEventListener("click", openNicknameModal);
+  nicknameCancelBtn.addEventListener("click", closeNicknameModal);
+  nicknameSaveBtn.addEventListener("click", () => savePartnerNickname(nicknameInput.value));
+  nicknameResetBtn.addEventListener("click", () => savePartnerNickname(""));
+
+  nicknameModal.addEventListener("click", (e) => {
+    if (e.target === nicknameModal) closeNicknameModal();
+  });
+
+  nicknameInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      savePartnerNickname(nicknameInput.value);
+    } else if (e.key === "Escape") {
+      closeNicknameModal();
+    }
   });
 }
 
@@ -2194,10 +2294,12 @@ function buildRowSignature(msg, isGrouped) {
   return JSON.stringify({
     g: isGrouped,
     s: msg.sender,
+    dn: getDisplayName(msg.sender),
     t: msg.text || "",
     e: !!msg.edited,
     i: msg.image || "",
     r: msg.replyTo || null,
+    rdn: msg.replyTo ? getDisplayName(msg.replyTo.sender) : "",
     rx: msg.reactions || null,
     av: avatars[msg.sender] || "",
     rav: msg.replyTo ? (avatars[msg.replyTo.sender] || "") : ""
@@ -2210,12 +2312,11 @@ function populateRowContent(row, msg, isGrouped) {
 
   let replyHtml = "";
   if (msg.replyTo) {
-    const replyUser = USERS[msg.replyTo.sender];
     replyHtml = `
       <div class="reply-context-row">
         <span class="reply-spine"></span>
         ${renderReplyAvatarHtml(msg.replyTo.sender)}
-        <span class="reply-author">${replyUser?.name || ""}</span>
+        <span class="reply-author">${escapeHtml(getDisplayName(msg.replyTo.sender))}</span>
         <span class="reply-preview-text">${escapeHtml(msg.replyTo.text)}</span>
       </div>`;
   }
@@ -2226,7 +2327,7 @@ function populateRowContent(row, msg, isGrouped) {
 
   const headerHtml = !isGrouped
     ? `<div class="msg-header">
-         <span class="msg-author">${USERS[msg.sender]?.name || msg.sender}</span>
+         <span class="msg-author">${escapeHtml(getDisplayName(msg.sender))}</span>
          <span class="msg-time">${formatTime(msg.ts)}</span>
        </div>`
     : "";
@@ -2441,6 +2542,17 @@ function setSelectedRow(nextId) {
   }
 }
 
+// Close open message action bar when tapping/clicking anywhere outside the selected row
+document.addEventListener("pointerdown", (e) => {
+  if (selectedMsgId && !e.target.closest(".msg-row.selected")) {
+    setSelectedRow(null);
+  }
+});
+
+msgInput.addEventListener("focus", () => {
+  if (selectedMsgId) setSelectedRow(null);
+});
+
 function updateHistoryStatus(count) {
   if (count === 0) {
     historyStatusEl.classList.add("hidden");
@@ -2627,19 +2739,28 @@ function closeSearchDropdowns() {
 
 function renderSearchUserOptions(filterText = "") {
   const needle = filterText.trim().toLowerCase();
-  const entries = Object.entries(USERS).filter(([, info]) =>
-    !needle || info.name.toLowerCase().includes(needle)
-  );
+  const entries = Object.entries(USERS).filter(([userKey, info]) => {
+    if (!needle) return true;
+    return (
+      info.name.toLowerCase().includes(needle) ||
+      getDisplayName(userKey).toLowerCase().includes(needle)
+    );
+  });
   const list = entries.length > 0 ? entries : Object.entries(USERS);
 
   searchUserList.innerHTML = list
-    .map(
-      ([userKey, info]) => `
-      <button type="button" class="search-dropdown-item search-user-option" data-user="${userKey}" role="menuitem">
-        ${renderAvatarHtml(userKey, false)}
-        <span class="search-dropdown-label">${escapeHtml(info.name)}</span>
-      </button>`
-    )
+    .map(([userKey, info]) => {
+      const display = getDisplayName(userKey);
+      const realHint = display !== info.name
+        ? `<span class="search-dropdown-hint">${escapeHtml(info.name)}</span>`
+        : "";
+      return `
+        <button type="button" class="search-dropdown-item search-user-option" data-user="${userKey}" role="menuitem">
+          ${renderAvatarHtml(userKey, false)}
+          <span class="search-dropdown-label">${escapeHtml(display)}</span>
+          ${realHint}
+        </button>`;
+    })
     .join("");
 }
 
@@ -2659,7 +2780,7 @@ function updateSearchFilterTagUI() {
     searchFilterTag.innerHTML = '<span class="tag-key">from:</span>';
     searchInput.placeholder = "Select a person...";
   } else if (searchFilterMode === "from-user" && searchFilterUser) {
-    const userName = USERS[searchFilterUser]?.name || searchFilterUser;
+    const userName = getDisplayName(searchFilterUser);
     searchFilterTag.innerHTML = `<span class="tag-key">from:</span><span class="tag-val">${escapeHtml(userName)}</span>`;
     searchInput.placeholder = "Search messages...";
   }
@@ -2697,9 +2818,10 @@ function selectFromFilterUser(userKey) {
   const rawText = getSearchQueryText();
   const trimmedLow = rawText.trim().toLowerCase();
   const matchesPartialName =
-    trimmedLow.length > 0 &&
-    USERS[userKey].name.toLowerCase().startsWith(trimmedLow) &&
-    !trimmedLow.includes(" ");
+  trimmedLow.length > 0 &&
+  !trimmedLow.includes(" ") &&
+  (USERS[userKey].name.toLowerCase().startsWith(trimmedLow) ||
+    getDisplayName(userKey).toLowerCase().startsWith(trimmedLow));
   const nextText = matchesPartialName ? "" : rawText;
 
   searchInput.value = FILTER_SENTINEL + nextText;
@@ -2754,7 +2876,7 @@ function resetSearchResultsUI() {
   searchPagination.classList.add("hidden");
   searchPagination.innerHTML = "";
   const emptyPrompt = searchFilterUser
-    ? `Type keywords to search messages from ${escapeHtml(USERS[searchFilterUser]?.name || searchFilterUser)}`
+    ? `Type keywords to search messages from ${escapeHtml(getDisplayName(searchFilterUser))}`
     : "Type keywords to search across all messages";
   searchResults.innerHTML = `<div class="search-empty">${emptyPrompt}</div>`;
 }
@@ -3180,7 +3302,7 @@ function renderSearchPage(pageNum) {
   for (const msg of pageSlice) {
     const card = document.createElement("div");
     card.className = "search-result-card";
-    const senderName = USERS[msg.sender]?.name || msg.sender;
+    const senderName = getDisplayName(msg.sender);
     const dateTimeLabel = formatSearchTimestamp(msg.ts, msg._dateKey);
     const bodyHtml = msg.text
       ? `${highlightOrderedMatches(msg.text, currentSearchTerms)}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}`
@@ -3292,7 +3414,7 @@ function toggleReaction(msg, emoji) {
 function triggerReply(msg) {
   clearContext();
   replyingTo = { id: msg.id, sender: msg.sender, text: msg.text || "📷 Image" };
-  document.getElementById("context-label").textContent = `Replying to ${USERS[msg.sender]?.name}`;
+  document.getElementById("context-label").textContent = `Replying to ${getDisplayName(msg.sender)}`;
   document.getElementById("context-text").textContent = replyingTo.text;
   document.getElementById("context-preview").classList.remove("hidden");
   msgInput.focus();
