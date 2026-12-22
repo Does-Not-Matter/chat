@@ -3806,7 +3806,13 @@ async function sendMessage() {
 // 6. Push Notification Token Registration (App-only)
 async function setupPushNotifications() {
   const notifBtn = document.getElementById("notif-btn");
-  notifBtn.classList.remove("hidden");
+
+  // Only show the bell if notifications haven't been enabled yet
+  if ("Notification" in window && Notification.permission !== "granted") {
+    notifBtn.classList.remove("hidden");
+  } else {
+    notifBtn.classList.add("hidden");
+  }
 
   let lastTokenSync = 0;
 
@@ -3835,8 +3841,8 @@ async function setupPushNotifications() {
       if (token) {
         await set(ref(db, `chats/${roomPin}/tokens/${me}`), token);
         lastTokenSync = Date.now();
-        notifBtn.textContent = "🔕";
-        notifBtn.title = "Notifications Active";
+        // Hide the bell once notifications are enabled and the token is saved
+        notifBtn.classList.add("hidden");
       }
     } catch (_) {}
   };
