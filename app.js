@@ -1790,7 +1790,7 @@ function setupNicknames() {
     renderMessages();
 
     if (!searchUserDropdown.classList.contains("hidden")) {
-      renderSearchUserOptions(searchFilterMode === "from-pending" ? getSearchQueryText() : "");
+      renderSearchUserOptions();
     }
     if (searchFilterMode === "from-user") {
       updateSearchFilterTagUI();
@@ -2825,18 +2825,9 @@ function closeSearchDropdowns() {
   searchFilterBtn.setAttribute("aria-expanded", "false");
 }
 
-function renderSearchUserOptions(filterText = "") {
-  const needle = filterText.trim().toLowerCase();
-  const entries = Object.entries(USERS).filter(([userKey, info]) => {
-    if (!needle) return true;
-    return (
-      info.name.toLowerCase().includes(needle) ||
-      getDisplayName(userKey).toLowerCase().includes(needle)
-    );
-  });
-  const list = entries.length > 0 ? entries : Object.entries(USERS);
-
-  searchUserList.innerHTML = list
+// Always show all users regardless of what is typed in the search bar
+function renderSearchUserOptions() {
+  searchUserList.innerHTML = Object.entries(USERS)
     .map(([userKey, info]) => {
       const display = getDisplayName(userKey);
       const realHint = display !== info.name
@@ -2885,7 +2876,7 @@ function activateFromFilterPending() {
   updateSearchFilterTagUI();
   updateSearchClearBtn();
 
-  renderSearchUserOptions(existingText);
+  renderSearchUserOptions();
   searchUserDropdown.classList.remove("hidden");
   searchInput.focus();
   const endPos = searchInput.value.length;
@@ -2902,15 +2893,8 @@ function selectFromFilterUser(userKey) {
   searchFilterUser = userKey;
   searchUserDropdown.classList.add("hidden");
 
-  // If the user typed a partial name while picking, clear that partial name; keep real queries
-  const rawText = getSearchQueryText();
-  const trimmedLow = rawText.trim().toLowerCase();
-  const matchesPartialName =
-  trimmedLow.length > 0 &&
-  !trimmedLow.includes(" ") &&
-  (USERS[userKey].name.toLowerCase().startsWith(trimmedLow) ||
-    getDisplayName(userKey).toLowerCase().startsWith(trimmedLow));
-  const nextText = matchesPartialName ? "" : rawText;
+  // Keep any search text already typed in the input box
+  const nextText = getSearchQueryText();
 
   searchInput.value = FILTER_SENTINEL + nextText;
   updateSearchFilterTagUI();
@@ -3075,9 +3059,8 @@ function setupSearch() {
 
     const cleanTrimmed = getSearchQueryText().trim();
 
-    // While choosing a user after "from:", narrow the profile dropdown as they type
+    // Keep the full user dropdown open untouched while a choice is still pending
     if (searchFilterMode === "from-pending") {
-      renderSearchUserOptions(cleanTrimmed);
       searchUserDropdown.classList.remove("hidden");
       return;
     }
