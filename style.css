@@ -792,7 +792,7 @@ html.has-session #chain-canvas {
 }
 
 .reply-author {
-  font-weight: 650; /* 7% thinner than 700 */
+  font-weight: 686; /* 2% less thick than original 700 */
   color: var(--text-author);
   flex-shrink: 0;
 }
@@ -874,7 +874,7 @@ html.has-session #chain-canvas {
 }
 
 .msg-author {
-  font-weight: 650; /* 7% thinner than 700 */
+  font-weight: 686; /* 2% less thick than original 700 */
   font-size: 15px;
   color: var(--text-author);
 }
@@ -887,7 +887,7 @@ html.has-session #chain-canvas {
 
 .msg-body {
   font-size: 15px;
-  font-weight: 400; /* slightly lighter than default 400; use 400 if you only want usernames thinner */
+  font-weight: 400; /* Reverted to original thickness */
   line-height: 1.375rem;
   word-wrap: break-word;
   white-space: pre-wrap;
