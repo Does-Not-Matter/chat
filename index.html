@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=45" />
+  <link rel="stylesheet" href="./style.css?v=46" />
   <script>
     (function () {
       try {
@@ -142,13 +142,19 @@
   <!-- CHAT SCREEN -->
   <div id="app-screen" class="screen hidden">
     <header class="topbar">
-      <div class="partner-info">
+      <button type="button" id="partner-nickname-btn" class="partner-info partner-info-btn" title="Change nickname" aria-label="Change partner's nickname">
         <span id="status-dot" class="dot offline"></span>
-        <div>
-          <div id="partner-name" class="partner-name">Partner</div>
+        <div class="partner-text">
+          <div class="partner-name-row">
+            <span id="partner-name" class="partner-name">Partner</span>
+            <svg class="nickname-edit-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+            </svg>
+          </div>
           <div id="partner-status" class="partner-status">Offline</div>
         </div>
-      </div>
+      </button>
       <div class="topbar-actions">
         <button type="button" id="open-search-btn" class="icon-btn search-trigger-btn" title="Search Messages" aria-label="Search Messages">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -232,6 +238,23 @@
       </div>
     </div>
 
+    <!-- PARTNER NICKNAME MODAL -->
+    <div id="nickname-modal" class="modal-backdrop hidden" aria-hidden="true">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="nickname-modal-title">
+        <h2 id="nickname-modal-title" class="modal-title">Set Nickname</h2>
+        <p id="nickname-modal-sub" class="modal-sub">Change how they appear in chat</p>
+        <input type="text" id="nickname-input" class="modal-input" maxlength="32" autocomplete="off" spellcheck="false" />
+        <p id="nickname-error" class="error-text"></p>
+        <div class="modal-actions">
+          <button type="button" id="nickname-reset-btn" class="modal-btn modal-btn-ghost hidden">Reset</button>
+          <div class="modal-actions-right">
+            <button type="button" id="nickname-cancel-btn" class="modal-btn modal-btn-secondary">Cancel</button>
+            <button type="button" id="nickname-save-btn" class="modal-btn modal-btn-primary">Save</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- SLIDE-IN SEARCH PAGE (FROM RIGHT) -->
     <section id="search-screen" class="search-screen" aria-hidden="true">
       <header class="topbar search-topbar">
@@ -306,6 +329,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=49"></script>
+  <script type="module" src="./app.js?v=50"></script>
 </body>
 </html>
