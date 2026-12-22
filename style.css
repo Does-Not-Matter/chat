@@ -7,8 +7,10 @@
   --bg-hover: #2e3035;
   --border-subtle: rgba(255, 255, 255, 0.06);
   --border-glow: rgba(255, 255, 255, 0.12);
-  --text-primary: #dbdee1;
+  /* Brighter Discord Ash message text + 7% softer chat usernames */
+  --text-primary: #ebedf0;
   --text-header: #ffffff;
+  --text-author: #ededed;
   --text-muted: #949ba4;
   --accent-solid: #5865f2;
   --abhi-solid: #5865f2;
@@ -27,7 +29,7 @@
 body {
   background: var(--bg-ash);
   color: var(--text-primary);
-  font-family: 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-family: 'Nunito', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   height: 100dvh;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
@@ -791,8 +793,8 @@ html.has-session #chain-canvas {
 }
 
 .reply-author {
-  font-weight: 700;
-  color: var(--text-header);
+  font-weight: 650; /* 7% thinner than 700 */
+  color: var(--text-author); /* 7% dimmer than #ffffff */
   flex-shrink: 0;
 }
 
@@ -873,9 +875,9 @@ html.has-session #chain-canvas {
 }
 
 .msg-author {
-  font-weight: 700;
+  font-weight: 650; /* 7% thinner than 700 */
   font-size: 15px;
-  color: var(--text-header);
+  color: var(--text-author); /* 7% dimmer than #ffffff */
 }
 
 .msg-time {
@@ -886,7 +888,7 @@ html.has-session #chain-canvas {
 
 .msg-body {
   font-size: 15px;
-  font-weight: 400;
+  font-weight: 450; /* Slightly fuller strokes so text reads crisp & bright on Ash */
   line-height: 1.375rem;
   word-wrap: break-word;
   white-space: pre-wrap;
