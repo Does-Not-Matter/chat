@@ -2413,6 +2413,7 @@ function createMessageRow(msgId) {
   let isSwiping = false;
   let swipeCancelled = false;
   let wasReady = false;
+  let inputWasFocused = false;
 
   row.addEventListener("touchstart", (e) => {
     const slideWrap = row.querySelector(".msg-slide-wrap");
@@ -2424,6 +2425,7 @@ function createMessageRow(msgId) {
     isSwiping = false;
     swipeCancelled = false;
     wasReady = false;
+    inputWasFocused = document.activeElement === msgInput;
     slideWrap.style.transition = "none";
     replyBadge.style.transition = "background 0.15s ease, color 0.15s ease, border-color 0.15s ease";
   }, { passive: true });
@@ -2440,6 +2442,7 @@ function createMessageRow(msgId) {
     if (!isSwiping) {
       if (dy > 12 && dy > Math.abs(dx)) {
         swipeCancelled = true;
+        inputWasFocused = false;
         return;
       }
       if (dx < -16 && Math.abs(dx) > dy * 1.4) {
@@ -2489,18 +2492,40 @@ function createMessageRow(msgId) {
     isSwiping = false;
   });
 
+  // Prevent tapping a message or its action bar from blurring the open keyboard
+  row.addEventListener("mousedown", (e) => {
+    const shouldKeepFocus =
+      (document.activeElement === msgInput || inputWasFocused) &&
+      !e.target.closest("a, .msg-avatar.mine, .reply-context-row") &&
+      (!isHoverDevice() || e.target.closest(".action-bar, .reaction-pill"));
+
+    if (shouldKeepFocus) {
+      e.preventDefault();
+    }
+  });
+
   // Click / Tap handlers
   row.addEventListener("click", (e) => {
+    const keepKeyboard = inputWasFocused;
+    inputWasFocused = false;
+
     const currentMsg = allMsgs.get(msgId);
     if (!currentMsg) return;
 
+    // Fallback refocus for mobile browsers that blur before mousedown fires
+    const restoreKeyboardIfNeeded = () => {
+      if (keepKeyboard && document.activeElement !== msgInput) {
+        msgInput.focus({ preventScroll: true });
+      }
+    };
+
     if (e.target.closest(".msg-avatar.mine")) {
       e.stopPropagation();
+      setSelectedRow(null);
       avatarInput.click();
       return;
     }
 
-    // Jump to the original message when tapping/clicking the reply preview
     const replyContext = e.target.closest(".reply-context-row");
     if (replyContext && currentMsg.replyTo?.id) {
       e.stopPropagation();
@@ -2513,6 +2538,7 @@ function createMessageRow(msgId) {
     if (pill) {
       e.stopPropagation();
       toggleReaction(currentMsg, pill.dataset.emoji);
+      restoreKeyboardIfNeeded();
       return;
     }
 
@@ -2520,7 +2546,10 @@ function createMessageRow(msgId) {
     if (actBtn) {
       e.stopPropagation();
       const act = actBtn.dataset.act;
-      if (act === "react") toggleReaction(currentMsg, actBtn.dataset.emoji);
+      if (act === "react") {
+        toggleReaction(currentMsg, actBtn.dataset.emoji);
+        restoreKeyboardIfNeeded();
+      }
       if (act === "reply") triggerReply(currentMsg);
       if (act === "edit") triggerEdit(currentMsg);
       setSelectedRow(null);
@@ -2531,6 +2560,7 @@ function createMessageRow(msgId) {
 
     if (!isHoverDevice()) {
       setSelectedRow(selectedMsgId === msgId ? null : msgId);
+      restoreKeyboardIfNeeded();
     }
   });
 
@@ -2547,22 +2577,26 @@ function setSelectedRow(nextId) {
   }
 }
 
-// Close right away when tapping outside the chat list (composer, input, topbar)
+// Close right away when tapping outside the chat list, except on the text input
 document.addEventListener("pointerdown", (e) => {
-  if (selectedMsgId && !e.target.closest("#messages-container")) {
+  if (
+    selectedMsgId &&
+    !e.target.closest("#messages-container") &&
+    !e.target.closest("#msg-input")
+  ) {
     setSelectedRow(null);
   }
 });
 
 // Close on release inside the chat list so rows below don't shift mid-tap
 document.addEventListener("click", (e) => {
-  if (selectedMsgId && !e.target.closest(".msg-row.selected")) {
+  if (
+    selectedMsgId &&
+    !e.target.closest(".msg-row.selected") &&
+    !e.target.closest("#msg-input")
+  ) {
     setSelectedRow(null);
   }
-});
-
-msgInput.addEventListener("focus", () => {
-  if (selectedMsgId) setSelectedRow(null);
 });
 
 function updateHistoryStatus(count) {
