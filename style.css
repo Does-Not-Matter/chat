@@ -7,10 +7,9 @@
   --bg-hover: #2e3035;
   --border-subtle: rgba(255, 255, 255, 0.06);
   --border-glow: rgba(255, 255, 255, 0.12);
-  /* Brighter Discord Ash message text + 7% softer chat usernames */
-  --text-primary: #ebedf0;
+  --text-primary: #dbdee1; /* Reverted to original message brightness */
   --text-header: #ffffff;
-  --text-author: #ededed;
+  --text-author: #fbfbfb; /* 1.5% less bright than original #ffffff (use #ffffff for full revert) */
   --text-muted: #949ba4;
   --accent-solid: #5865f2;
   --abhi-solid: #5865f2;
