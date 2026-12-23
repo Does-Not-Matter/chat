@@ -36,6 +36,14 @@ const FILTER_SENTINEL = "\u200B"; // Enables single-backspace atomic tag deletio
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
+let serverTimeOffset = 0;
+onValue(ref(db, ".info/serverTimeOffset"), (snap) => {
+  serverTimeOffset = snap.val() || 0;
+});
+
+function getServerNow() {
+  return Date.now() + serverTimeOffset;
+}
 let messaging = null;
 try { messaging = getMessaging(app); } catch (_) {}
 
@@ -737,8 +745,9 @@ function ensureLoginLoop() {
 }
 
 function handleLoginViewportResize() {
+  if (!loginPhysicsActive) return;
   resizeFxCanvas();
-  if (!loginPhysicsActive || cardPhys.state === "intact" || !cardPhys.w) return;
+  if (cardPhys.state === "intact" || !cardPhys.w) return;
   const { vw, vh } = getViewport();
   const { colHW, colHH } = getColHalfExtents(cardPhys.angle, vw, vh);
   if (cardPhys.cx < colHW) cardPhys.cx = colHW;
@@ -1616,6 +1625,11 @@ function stopLoginPhysics() {
   if (fxCtx) {
     fxCtx.clearRect(0, 0, fxCanvasW, fxCanvasH);
   }
+  if (window.visualViewport) {
+    window.visualViewport.removeEventListener("resize", handleLoginViewportResize);
+  } else {
+    window.removeEventListener("resize", handleLoginViewportResize);
+  }
   stopLightChain();
 }
 
@@ -1645,11 +1659,31 @@ async function startChat() {
   }
 }
 
+const PRESENCE_HEARTBEAT_MS = 25000;
+const PRESENCE_STALE_MS = 75000;
+
+function isPartnerActuallyOnline(p = partnerPresence) {
+  if (!p || p.online !== true) return false;
+  if (typeof p.lastSeen === "number" && getServerNow() - p.lastSeen > PRESENCE_STALE_MS) {
+    return false;
+  }
+  return true;
+}
+
 // 1. Live Presence, Typing & Last Seen
 async function setupPresence() {
   const myPresenceRef = ref(db, `chats/${roomPin}/presence/${me}`);
   const partnerPresenceRef = ref(db, `chats/${roomPin}/presence/${partner}`);
   const connectedRef = ref(db, ".info/connected");
+
+  let isConnected = false;
+  let myOnline = false;
+  let heartbeatTimer = null;
+  let presenceSeq = 0;
+
+  // On desktop, require window focus so a background tab doesn't hijack mobile offline status
+  const isActivelyViewing = () =>
+    document.visibilityState === "visible" && (!isHoverDevice() || document.hasFocus());
 
   try {
     const initialSnap = await get(myPresenceRef);
@@ -1658,63 +1692,118 @@ async function setupPresence() {
     unreadCutoffTs = 0;
   }
 
-  // Only mark online if the page is actually visible (prevents background reconnects from blocking alerts)
-  onValue(connectedRef, (snap) => {
-    if (snap.val() === true) {
-      onDisconnect(myPresenceRef).update({
+  const stopHeartbeat = () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+
+  const goOnline = async () => {
+    if (!isConnected || !isActivelyViewing()) return;
+    const seq = ++presenceSeq;
+    try {
+      // Arm onDisconnect BEFORE marking online so abrupt drops are always covered
+      await onDisconnect(myPresenceRef).update({
         online: false,
         typing: false,
         lastSeen: serverTimestamp()
       });
+      if (seq !== presenceSeq || !isConnected || !isActivelyViewing()) return;
 
-      if (document.visibilityState === "visible") {
-        update(myPresenceRef, { online: true, typing: false });
-      } else {
-        update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
-      }
+      await update(myPresenceRef, {
+        online: true,
+        typing: false,
+        lastSeen: serverTimestamp()
+      });
+      if (seq !== presenceSeq) return;
+
+      myOnline = true;
+      markAsRead();
+
+      stopHeartbeat();
+      heartbeatTimer = setInterval(() => {
+        if (isConnected && myOnline && isActivelyViewing()) {
+          update(myPresenceRef, { lastSeen: serverTimestamp() }).catch(() => {});
+        }
+      }, PRESENCE_HEARTBEAT_MS);
+    } catch (_) {}
+  };
+
+  const goOfflineClean = (recordUnreadCutoff = false) => {
+    presenceSeq += 1;
+    stopHeartbeat();
+
+    if (recordUnreadCutoff && unreadCutoffTs === null && latestMsgTs > 0) {
+      unreadCutoffTs = latestMsgTs;
+    }
+
+    // Cancel onDisconnect so OS killing the background socket later won't overwrite lastSeen
+    onDisconnect(myPresenceRef).cancel().catch(() => {});
+
+    // Only write lastSeen if we were actually online (prevents background reconnect glitches)
+    if (myOnline) {
+      myOnline = false;
+      update(myPresenceRef, {
+        online: false,
+        typing: false,
+        lastSeen: serverTimestamp()
+      }).catch(() => {});
+    }
+  };
+
+  onValue(connectedRef, (snap) => {
+    isConnected = snap.val() === true;
+    if (!isConnected) {
+      stopHeartbeat();
+      return;
+    }
+
+    if (isActivelyViewing()) {
+      goOnline();
+    } else {
+      // Connected while hidden: never bump lastSeen; just disarm onDisconnect
+      onDisconnect(myPresenceRef).cancel().catch(() => {});
+      if (myOnline) goOfflineClean(false);
     }
   });
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
-      update(myPresenceRef, { online: true });
-      markAsRead();
+      if (isActivelyViewing()) goOnline();
     } else {
-      if (unreadCutoffTs === null && latestMsgTs > 0) {
-        unreadCutoffTs = latestMsgTs;
-      }
-      update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
+      goOfflineClean(true);
     }
   });
 
-  // Ensure closing/swiping away the PWA marks offline right away
   window.addEventListener("pagehide", () => {
-    update(myPresenceRef, { online: false, typing: false, lastSeen: serverTimestamp() });
+    goOfflineClean(false);
   });
 
-  // Re-assert online if the window regains focus
   window.addEventListener("focus", () => {
-    if (document.visibilityState === "visible") {
-      update(myPresenceRef, { online: true });
-      markAsRead();
-    }
+    if (isActivelyViewing()) goOnline();
   });
 
-  // Self-heal if another tab/device of the same user closes and flips online to false
+  // On desktop, going unfocused marks offline cleanly so a background window won't stick online
+  window.addEventListener("blur", () => {
+    if (isHoverDevice()) goOfflineClean(false);
+  });
+
+  // Self-heal only when this device is actively being viewed
   onValue(myPresenceRef, (snap) => {
     const val = snap.val();
-    if (document.visibilityState === "visible" && (!val || val.online !== true)) {
-      update(myPresenceRef, { online: true });
+    if (isConnected && isActivelyViewing() && (!val || val.online !== true)) {
+      goOnline();
     }
   });
 
-  onValue(partnerPresenceRef, (snap) => {
-    partnerPresence = snap.val() || {};
+  const renderPartnerStatus = () => {
     const dot = document.getElementById("status-dot");
     const statusText = document.getElementById("partner-status");
     const typingBar = document.getElementById("typing-indicator");
+    const onlineNow = isPartnerActuallyOnline(partnerPresence);
 
-    if (partnerPresence.online) {
+    if (onlineNow) {
       dot.className = "dot online";
       statusText.textContent = "Online";
     } else {
@@ -1724,14 +1813,22 @@ async function setupPresence() {
         : "Offline";
     }
 
-    if (partnerPresence.typing && partnerPresence.online) {
+    if (partnerPresence.typing && onlineNow) {
       typingBar.classList.remove("hidden");
     } else {
       typingBar.classList.add("hidden");
     }
 
     updateSeenTag();
+  };
+
+  onValue(partnerPresenceRef, (snap) => {
+    partnerPresence = snap.val() || {};
+    renderPartnerStatus();
   });
+
+  // Re-evaluate staleness & midnight date rollovers every 15s
+  setInterval(renderPartnerStatus, 15000);
 
   onValue(ref(db, `chats/${roomPin}/tokens/${partner}`), (snap) => {
     partnerToken = snap.val();
@@ -2277,9 +2374,14 @@ async function jumpToMessage(targetId, replyRowEl = null) {
   }
 }
 
-// Strict ASCII sort by date folder then Firebase push ID
+// Sort by authoritative server timestamp first; fall back to date folder + push ID on exact ties
 function getSortedMessages() {
   return Array.from(allMsgs.values()).sort((a, b) => {
+    const tsA = typeof a.ts === "number" ? a.ts : 0;
+    const tsB = typeof b.ts === "number" ? b.ts : 0;
+    if (tsA && tsB && tsA !== tsB) {
+      return tsA - tsB;
+    }
     if (a._dateKey !== b._dateKey) {
       return a._dateKey < b._dateKey ? -1 : 1;
     }
@@ -2506,18 +2608,21 @@ function createMessageRow(msgId) {
     }
   }, { passive: true });
 
-  row.addEventListener("touchend", (e) => {
+  const resetSwipeVisual = () => {
     const slideWrap = row.querySelector(".msg-slide-wrap");
     const replyBadge = row.querySelector(".swipe-reply-badge");
     if (!slideWrap || !replyBadge) return;
-
-    const dx = e.changedTouches[0].clientX - startX;
     slideWrap.style.transition = "transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1)";
     replyBadge.style.transition = "all 0.2s ease";
     slideWrap.style.transform = "";
     replyBadge.style.opacity = "0";
     replyBadge.style.transform = "translateY(-50%) translateX(26px) scale(0.65)";
     replyBadge.classList.remove("ready");
+  };
+
+  row.addEventListener("touchend", (e) => {
+    const dx = e.changedTouches[0].clientX - startX;
+    resetSwipeVisual();
 
     const currentMsg = allMsgs.get(msgId);
     if (isSwiping && dx <= -84 && currentMsg) {
@@ -2528,6 +2633,8 @@ function createMessageRow(msgId) {
 
   row.addEventListener("touchcancel", () => {
     keepKeyboardOnTap = false;
+    isSwiping = false;
+    resetSwipeVisual();
   }, { passive: true });
 
   // Prevent tapping a message or its action bar from blurring an already-open keyboard
@@ -2716,6 +2823,7 @@ function renderMessages(opts = {}) {
       !isNewDate &&
       prev.sender === msg.sender &&
       !msg.replyTo &&
+      (msg.ts - prev.ts) >= 0 &&
       (msg.ts - prev.ts) < 300000;
 
     let row = rowNodes.get(msg.id);
@@ -3714,7 +3822,7 @@ async function sendMessage() {
 
   dismissUnreadBar();
 
-  const nowDateKey = getDateKey(Date.now());
+  const nowDateKey = getDateKey(getServerNow());
   const newMsgRef = push(ref(db, `chats/${roomPin}/messages/${nowDateKey}`));
   const imageToSend = pendingImageBase64;
   const hasImage = Boolean(imageToSend);
@@ -3751,12 +3859,12 @@ async function sendMessage() {
     await set(newMsgRef, payload);
   }
 
-  // Check both local state and live RTDB so we never push while the partner is online
-  let isPartnerOnline = Boolean(partnerPresence && partnerPresence.online);
+  // Check both local state and live RTDB using the staleness-aware helper
+  let isPartnerOnline = isPartnerActuallyOnline(partnerPresence);
   if (!isPartnerOnline) {
     try {
-      const liveOnlineSnap = await get(ref(db, `chats/${roomPin}/presence/${partner}/online`));
-      isPartnerOnline = liveOnlineSnap.val() === true;
+      const liveSnap = await get(ref(db, `chats/${roomPin}/presence/${partner}`));
+      isPartnerOnline = isPartnerActuallyOnline(liveSnap.val());
     } catch (_) {}
   }
 
