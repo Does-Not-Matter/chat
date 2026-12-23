@@ -601,7 +601,7 @@ html.has-session #chain-canvas {
   padding: 8px 0 8px;
   display: flex;
   flex-direction: column;
-  overflow-anchor: auto;
+  overflow-anchor: none;
   scrollbar-width: thin;
   scrollbar-color: #1e1f22 #2b2d31;
 }
@@ -853,6 +853,7 @@ html.has-session #chain-canvas {
   opacity: 0;
   user-select: none;
   transition: opacity 0.12s ease;
+  white-space: nowrap;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -893,6 +894,7 @@ html.has-session #chain-canvas {
   white-space: pre-wrap;
   user-select: text;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 .msg-body a { color: #00a8fc; text-decoration: none; }
 .msg-body a:hover { text-decoration: underline; }
