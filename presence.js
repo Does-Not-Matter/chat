@@ -91,12 +91,14 @@ export function createPresenceManager({ db, isHoverDevice }) {
     partnerPresenceRef = ref(db, `chats/${roomPin}/presence/${partner}`);
     const connectedRef = ref(db, ".info/connected");
 
-    try {
-      const initialSnap = await get(myPresenceRef);
-      if (onInitialUnreadCutoff) onInitialUnreadCutoff(initialSnap.val()?.lastReadTs || 0);
-    } catch (_) {
-      if (onInitialUnreadCutoff) onInitialUnreadCutoff(0);
-    }
+    // Fetch initial read cutoff without blocking live online/status listeners
+    get(myPresenceRef)
+      .then((initialSnap) => {
+        if (onInitialUnreadCutoff) onInitialUnreadCutoff(initialSnap.val()?.lastReadTs || 0);
+      })
+      .catch(() => {
+        if (onInitialUnreadCutoff) onInitialUnreadCutoff(0);
+      });
 
     const goOnline = async () => {
       if (isLoggingOut || !isConnected || !isActivelyViewing()) return;
