@@ -4,9 +4,9 @@ import {
   onValue, serverTimestamp, query, orderByKey, limitToLast, endBefore, startAt, endAt
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-import { createLoginFx } from "./login-fx.js?v=1";
-import { createPresenceManager } from "./presence.js?v=1";
-import { initLogoutIce } from "./logout-ice.js?v=1";
+import { createLoginFx } from "./login-fx.js?v=2";
+import { createPresenceManager } from "./presence.js?v=2";
+import { initLogoutIce } from "./logout-ice.js?v=2";
 
 // ====== 1. PASTE YOUR CONFIG HERE ======
 const firebaseConfig = {
@@ -33,7 +33,7 @@ function getDisplayName(userKey) {
 }
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
-const LIVE_DATE_BUCKETS = 3;
+const LIVE_DATE_BUCKETS = 2;
 const OLDER_DATE_BUCKETS = 2;
 const SEARCH_DEBOUNCE_MS = 1000;
 const SEARCH_PAGE_SIZE = 25;
@@ -50,6 +50,58 @@ const isStandaloneApp = () =>
   window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
 const isHoverDevice = () =>
   window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+function getChatCacheKey(pin = roomPin) {
+  return pin ? `c4t_cache_${pin}` : "";
+}
+
+function hydrateFromCache() {
+  const key = getChatCacheKey();
+  if (!key) return;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const cached = JSON.parse(raw);
+
+    if (cached.nicknames && typeof cached.nicknames === "object") {
+      nicknames = cached.nicknames;
+      document.getElementById("typing-text").textContent = `${getDisplayName(partner)} is typing...`;
+    }
+
+    if (Array.isArray(cached.msgs) && cached.msgs.length > 0) {
+      for (const m of cached.msgs) {
+        if (!m || !m.id || !m._dateKey) continue;
+        // Flagged so the first live Firebase snapshot cleanly reconciles any deletions
+        allMsgs.set(m.id, { ...m, _fromCache: true });
+      }
+      renderMessages({ forceBottom: true });
+    }
+  } catch (_) {}
+}
+
+function saveChatCache() {
+  const key = getChatCacheKey();
+  if (!key) return;
+  try {
+    // Store only the latest 40 messages without base64 image blobs so writes stay tiny & instant
+    const recent = getSortedMessages()
+      .slice(-40)
+      .map((m) => {
+        const entry = {
+          id: m.id,
+          _dateKey: m._dateKey,
+          sender: m.sender,
+          text: m.text || "",
+          ts: m.ts || 0
+        };
+        if (m.edited) entry.edited = true;
+        if (m.replyTo) entry.replyTo = m.replyTo;
+        if (m.reactions) entry.reactions = m.reactions;
+        return entry;
+      });
+
+    localStorage.setItem(key, JSON.stringify({ nicknames, msgs: recent }));
+  } catch (_) {}
+}
 
 const presence = createPresenceManager({ db, isHoverDevice });
 
@@ -60,6 +112,7 @@ let partner = me === "abhi" ? "pratishtha" : "abhi";
 let avatars = {};
 let nicknames = {};
 let unreadCutoffTs = null;
+let unreadBarDismissed = false;
 let latestMsgTs = 0;
 let selectedMsgId = null;
 let replyingTo = null;
@@ -302,13 +355,13 @@ syncPinMask();
 const hasSavedSession = Boolean(roomPin && (me === "abhi" || me === "pratishtha"));
 if (!hasSavedSession) {
   loginFx.startChain();
-}
-loginFx.startPhysics();
-if (hasSavedSession) {
-  verifyAndEnter(me, roomPin);
+  loginFx.startPhysics();
+} else {
+  // Open immediately from saved session instead of blocking on a PIN round-trip first
+  startChat({ verifyPinInBackground: true });
 }
 
-async function startChat() {
+async function startChat({ verifyPinInBackground = false } = {}) {
   partner = me === "abhi" ? "pratishtha" : "abhi";
   loginScreen.classList.add("hidden");
   document.documentElement.classList.remove("has-session");
@@ -317,13 +370,24 @@ async function startChat() {
   document.getElementById("partner-name").textContent = USERS[partner].name;
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
-  await presence.start({
+  // Paint cached recent texts synchronously before Firebase finishes connecting
+  hydrateFromCache();
+
+  // Start messages, avatars, nicknames, and presence in parallel (no await waterfall)
+  setupMessagesStream();
+  setupAvatars();
+  setupNicknames();
+  setupSearch();
+
+  presence.start({
     roomPin,
     me,
     partner,
     getLatestMsgTs: () => latestMsgTs,
     onInitialUnreadCutoff: (ts) => {
+      if (unreadBarDismissed) return;
       unreadCutoffTs = ts;
+      if (allMsgs.size > 0) renderMessages();
     },
     onHiddenCutoff: () => {
       if (unreadCutoffTs === null && latestMsgTs > 0) {
@@ -353,10 +417,17 @@ async function startChat() {
     }
   });
 
-  setupAvatars();
-  setupNicknames();
-  setupMessagesStream();
-  setupSearch();
+  // Verify saved PIN in the background; only kick back to login if Firebase explicitly rejects it
+  if (verifyPinInBackground) {
+    get(ref(db, `chats/${roomPin}/pinned`)).catch((err) => {
+      const code = String(err?.code || err?.message || "");
+      if (code.includes("PERMISSION_DENIED") || code.includes("permission_denied")) {
+        localStorage.removeItem("c4t_pin");
+        localStorage.removeItem(getChatCacheKey());
+        window.location.reload();
+      }
+    });
+  }
 
   initLogoutIce({
     triggerEl: document.getElementById("logout-brand-trigger"),
@@ -369,10 +440,12 @@ async function startChat() {
   }
 }
 
-// Cleanly marks offline, stops heartbeats, and wipes saved session while the ice shatters
+// Cleanly marks offline, stops heartbeats, and wipes saved session + cache while the ice shatters
 async function performCleanLogout() {
   clearTimeout(typingTimeout);
   try {
+    const cacheKey = getChatCacheKey();
+    if (cacheKey) localStorage.removeItem(cacheKey);
     localStorage.removeItem("c4t_pin");
     localStorage.removeItem("c4t_user");
   } catch (_) {}
@@ -430,6 +503,7 @@ function setupNicknames() {
     }
 
     renderMessages();
+    saveChatCache();
 
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions();
@@ -577,6 +651,7 @@ function updateScrollBottomBtn() {
 }
 
 function dismissUnreadBar() {
+  unreadBarDismissed = true;
   if (unreadCutoffTs === null) return;
 
   unreadCutoffTs = null;
@@ -628,8 +703,18 @@ function setupMessagesStream() {
   const liveQuery = query(msgsRef, orderByKey(), limitToLast(LIVE_DATE_BUCKETS));
 
   onValue(liveQuery, (snap) => {
-    if (!initialLoadDone && snap.size < LIVE_DATE_BUCKETS) {
-      hasMoreHistory = false;
+    const isFirstLiveSnap = !initialLoadDone;
+
+    if (isFirstLiveSnap) {
+      if (snap.size < LIVE_DATE_BUCKETS) {
+        hasMoreHistory = false;
+      }
+      // Drop temporary cached placeholders before ingesting authoritative live buckets
+      for (const [id, msg] of allMsgs.entries()) {
+        if (msg._fromCache) {
+          allMsgs.delete(id);
+        }
+      }
     }
 
     const addedIds = new Set();
@@ -676,11 +761,22 @@ function setupMessagesStream() {
       addedIds
     });
     updateNewMsgsPill();
+    saveChatCache();
 
     if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
       runSearch();
     }
     initialLoadDone = true;
+
+    // If the latest 2 days don't fill the screen yet, pull older days automatically
+    if (
+      isFirstLiveSnap &&
+      hasMoreHistory &&
+      !isLoadingHistory &&
+      messagesContainer.scrollHeight <= messagesContainer.clientHeight + 80
+    ) {
+      loadOlderMessages();
+    }
   });
 
   // Release programmatic scroll lock immediately if user manually scrolls
@@ -1131,7 +1227,6 @@ function createMessageRow(msgId) {
       const isReady = dx <= -84;
       if (isReady && !wasReady) {
         replyBadge.classList.add("ready");
-        if (navigator.vibrate) navigator.vibrate(10);
       } else if (!isReady && wasReady) {
         replyBadge.classList.remove("ready");
       }
