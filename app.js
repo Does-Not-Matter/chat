@@ -62,6 +62,11 @@ function hydrateFromCache() {
     if (!raw) return;
     const cached = JSON.parse(raw);
 
+    // Hydrate cached avatars before rendering so profile pictures appear immediately
+    if (cached.avatars && typeof cached.avatars === "object") {
+      avatars = cached.avatars;
+    }
+
     if (cached.nicknames && typeof cached.nicknames === "object") {
       nicknames = cached.nicknames;
       document.getElementById("typing-text").textContent = `${getDisplayName(partner)} is typing...`;
@@ -99,7 +104,8 @@ function saveChatCache() {
         return entry;
       });
 
-    localStorage.setItem(key, JSON.stringify({ nicknames, msgs: recent }));
+    // Include avatars alongside nicknames and recent messages for instant startup paint
+    localStorage.setItem(key, JSON.stringify({ avatars, nicknames, msgs: recent }));
   } catch (_) {}
 }
 
@@ -458,6 +464,7 @@ function setupAvatars() {
   onValue(ref(db, `chats/${roomPin}/avatars`), (snap) => {
     avatars = snap.val() || {};
     renderMessages();
+    saveChatCache();
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions();
     }
