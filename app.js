@@ -8,6 +8,7 @@ import { firebaseConfig, VAPID_KEY, WORKER_URL } from "./config.js";
 import { createLoginFx } from "./login-fx.js?v=2";
 import { createPresenceManager } from "./presence.js?v=2";
 import { initLogoutIce } from "./logout-ice.js?v=2";
+import { createSearchController } from "./search.js?v=1";
 
 const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
@@ -22,11 +23,8 @@ function getDisplayName(userKey) {
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢"];
 const LIVE_DATE_BUCKETS = 2;
 const OLDER_DATE_BUCKETS = 2;
-const SEARCH_DEBOUNCE_MS = 1000;
-const SEARCH_PAGE_SIZE = 25;
-const FILTER_SENTINEL = "\u200B"; // Enables single-backspace atomic tag deletion on desktop & mobile keyboards
-const JUMP_SCROLL_MS = 813;       // 7% slower than 760ms
-const JUMP_FLASH_MS = 1748;       // 7.5% shorter than 1890ms
+const JUMP_SCROLL_MS = 813; // 7% slower than 760ms
+const JUMP_FLASH_MS = 1748; // 7.5% shorter than 1890ms
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -101,18 +99,6 @@ let hasMoreHistory = true;
 let initialLoadDone = false;
 let isJumpingToReply = false;
 
-// Search Index Cache & Debounce
-const searchCorpus = new Map();
-let searchIndexFetched = false;
-let isFetchingSearch = false;
-let searchDebounceTimer = null;
-let searchFilterMode = "none"; // "none" | "from-pending" | "from-user"
-let searchFilterUser = null;   // null | "abhi" | "pratishtha"
-let currentSearchMatches = [];
-let currentSearchTerms = [];
-let currentSearchRawQuery = "";
-let currentSearchPage = 1;
-
 // DOM Elements
 const appLoader = document.getElementById("app-loader");
 const loginScreen = document.getElementById("login-screen");
@@ -163,21 +149,28 @@ const gifSectionLabel = document.getElementById("gif-section-label");
 const gifMasonry = document.getElementById("gif-masonry");
 const gifStatus = document.getElementById("gif-status");
 
-// Search DOM Elements
-const searchScreen = document.getElementById("search-screen");
-const openSearchBtn = document.getElementById("open-search-btn");
-const closeSearchBtn = document.getElementById("close-search-btn");
-const searchInputBox = document.getElementById("search-input-box");
-const searchInput = document.getElementById("search-input");
-const searchClearBtn = document.getElementById("search-clear-btn");
-const searchMeta = document.getElementById("search-meta");
-const searchResults = document.getElementById("search-results");
-const searchFilterTag = document.getElementById("search-filter-tag");
-const searchFilterBtn = document.getElementById("search-filter-btn");
-const searchFilterMenu = document.getElementById("search-filter-menu");
-const searchUserDropdown = document.getElementById("search-user-dropdown");
-const searchUserList = document.getElementById("search-user-list");
-const searchPagination = document.getElementById("search-pagination");
+// Modular Search Controller
+const search = createSearchController({
+  db,
+  users: USERS,
+  getRoomPin: () => roomPin,
+  getMe: () => me,
+  getDisplayName,
+  getAllMsgs: () => allMsgs,
+  getRowNode: (id) => rowNodes.get(id),
+  renderAvatarHtml,
+  isGifUrl,
+  escapeHtml,
+  getDateKey,
+  formatDateDivider,
+  ensureDateBucketLoaded,
+  smoothScrollToRow,
+  flashMessageRow,
+  onBeforeOpen: () => {
+    closeGifPicker();
+    setSelectedRow(null);
+  }
+});
 
 // Snowflake Loading Overlay Gate (batches initial render once so the spin never stutters)
 const bootReady = { presence: false, avatars: false, nicknames: false, messages: false };
@@ -196,7 +189,6 @@ function showAppLoader() {
   appLoader.classList.remove("instant-hide");
   appLoader.classList.add("active", "spinning");
   clearTimeout(loaderFallbackTimer);
-  // Safety valve if network is offline or slow
   loaderFallbackTimer = setTimeout(() => finishInitialBoot(), 4500);
 }
 
@@ -218,13 +210,11 @@ function hideAppLoader(immediate = false) {
     appLoader.classList.add("active", "spinning");
     document.documentElement.classList.remove("has-session");
 
-    // Let layout, scroll snap, and async image decodes settle before fading opacity
     requestAnimationFrame(() => {
       snapToBottom(false);
       setTimeout(() => {
         requestAnimationFrame(() => {
           appLoader.classList.remove("active");
-          // Pause rotation only after the fade-out finishes
           loaderSpinStopTimer = setTimeout(() => {
             appLoader.classList.remove("spinning");
           }, 560);
@@ -387,7 +377,6 @@ if (!hasSavedSession) {
   loginFx.startChain();
   loginFx.startPhysics();
 } else {
-  // Keep snowflake overlay active while all live Firebase streams initialize
   startChat({ verifyPinInBackground: true });
 }
 
@@ -400,14 +389,12 @@ async function startChat({ verifyPinInBackground = false } = {}) {
   document.getElementById("partner-name").textContent = USERS[partner].name;
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
-  // Clean up any leftover chat cache entry from previous versions
   try { localStorage.removeItem(`c4t_cache_${roomPin}`); } catch (_) {}
 
-  // Start all live Firebase streams and UI controllers in parallel behind the snowflake loader
   setupMessagesStream();
   setupAvatars();
   setupNicknames();
-  setupSearch();
+  search.init();
   setupGifPicker();
   setupGifFavorites();
 
@@ -450,7 +437,6 @@ async function startChat({ verifyPinInBackground = false } = {}) {
     }
   });
 
-  // Verify saved PIN in the background; only kick back to login if Firebase explicitly rejects it
   if (verifyPinInBackground) {
     get(ref(db, `chats/${roomPin}/pinned`)).catch((err) => {
       const code = String(err?.code || err?.message || "");
@@ -472,7 +458,6 @@ async function startChat({ verifyPinInBackground = false } = {}) {
   }
 }
 
-// Cleanly marks offline, stops heartbeats, and clears saved login session while the ice shatters
 async function performCleanLogout() {
   clearTimeout(typingTimeout);
   try {
@@ -491,12 +476,7 @@ function setupAvatars() {
     if (initialRenderComplete) {
       renderMessages();
     }
-    if (!searchUserDropdown.classList.contains("hidden")) {
-      renderSearchUserOptions();
-    }
-    if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
-      runSearch();
-    }
+    search.refreshOnAvatarsChange();
     markBootPartReady("avatars");
   });
 
@@ -530,7 +510,6 @@ function setupNicknames() {
   onValue(ref(db, `chats/${roomPin}/nicknames`), (snap) => {
     nicknames = snap.val() || {};
 
-    // Keep topbar title as real name; update in-chat typing bar, reply bar, messages & search
     document.getElementById("typing-text").textContent = `${getDisplayName(partner)} is typing...`;
     if (replyingTo) {
       document.getElementById("context-label").textContent = `Replying to ${getDisplayName(replyingTo.sender)}`;
@@ -539,20 +518,7 @@ function setupNicknames() {
     if (initialRenderComplete) {
       renderMessages();
     }
-
-    if (!searchUserDropdown.classList.contains("hidden")) {
-      renderSearchUserOptions();
-    }
-    if (searchFilterMode === "from-user") {
-      updateSearchFilterTagUI();
-    }
-    if (searchScreen.classList.contains("open")) {
-      if (getSearchQueryText().trim() && !searchDebounceTimer) {
-        runSearch();
-      } else if (!getSearchQueryText().trim() && searchFilterUser) {
-        resetSearchResultsUI();
-      }
-    }
+    search.refreshOnNicknamesChange();
     markBootPartReady("nicknames");
   });
 
@@ -580,7 +546,6 @@ function setupNicknames() {
 
   const savePartnerNickname = async (nextRaw) => {
     const trimmed = nextRaw.trim().slice(0, 32);
-    // Clearing the field or typing their real name resets the nickname back to default
     const valueToStore = !trimmed || trimmed === USERS[partner].name ? null : trimmed;
 
     nicknameSaveBtn.disabled = true;
@@ -618,7 +583,6 @@ function isNearBottom() {
   return messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 140;
 }
 
-// Snaps directly to bottom and protects pin state across programmatic scrolls/resizes
 function snapToBottom(smooth = false) {
   isPinnedToBottom = true;
   ignoreScrollUnpinUntil = performance.now() + (smooth ? 420 : 120);
@@ -649,7 +613,6 @@ function updateNewMsgsPill() {
 }
 
 function updateScrollBottomBtn() {
-  // Keep the new-messages pill centered without colliding with the plain scroll button
   if (scrolledUpNewCount > 0 && !isPinnedToBottom) {
     scrollBottomBtn.classList.remove("visible");
     return;
@@ -711,14 +674,14 @@ function ingestDateBucket(dateKey, bucketVal, addedIds = null) {
       }
       const record = { id: msgId, _dateKey: dateKey, ...msgData };
       allMsgs.set(msgId, record);
-      searchCorpus.set(msgId, record);
+      search.upsertMessage(msgId, record);
     }
   }
 
   for (const [existingId, existingMsg] of allMsgs.entries()) {
     if (existingMsg._dateKey === dateKey && !incomingIds.has(existingId)) {
       allMsgs.delete(existingId);
-      searchCorpus.delete(existingId);
+      search.deleteMessage(existingId);
     }
   }
 }
@@ -787,7 +750,6 @@ function setupMessagesStream() {
 
     if (isFirstLiveSnap) {
       initialLoadDone = true;
-      // If the latest 2 days have very few messages, fetch older days before the first single render
       if (allMsgs.size < 18 && hasMoreHistory && !isLoadingHistory && oldestLoadedDateKey) {
         loadOlderMessages({ skipRender: true }).finally(() => markBootPartReady("messages"));
       } else {
@@ -805,18 +767,14 @@ function setupMessagesStream() {
       updateNewMsgsPill();
     }
 
-    if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
-      runSearch();
-    }
+    search.refreshOnMessagesChange();
   });
 
-  // Release programmatic scroll lock immediately if user manually scrolls
   const releaseManualScroll = () => { ignoreScrollUnpinUntil = 0; };
   messagesContainer.addEventListener("touchstart", releaseManualScroll, { passive: true });
   messagesContainer.addEventListener("wheel", releaseManualScroll, { passive: true });
 
   messagesContainer.addEventListener("scroll", () => {
-    // If container height changed (e.g. mobile keyboard opening), preserve bottom pin
     const curHeight = messagesContainer.clientHeight;
     if (curHeight !== lastMessagesHeight) {
       lastMessagesHeight = curHeight;
@@ -840,7 +798,6 @@ function setupMessagesStream() {
     updateScrollBottomBtn();
   });
 
-  // Keep pinned to bottom when mobile keyboard opens, typing bar shows, or composer grows
   const keepBottomOnResize = () => {
     syncKeyboardState();
     lastMessagesHeight = messagesContainer.clientHeight;
@@ -945,7 +902,58 @@ async function ensureDateBucketLoaded(targetDateKey, renderOpts = {}) {
   } catch (_) {}
 }
 
-// Re-triggers the highlight flash even if the same target is clicked twice
+let activeScrollCancel = null;
+
+function smoothScrollToRow(targetRow, durationMs = JUMP_SCROLL_MS) {
+  if (activeScrollCancel) {
+    activeScrollCancel();
+    activeScrollCancel = null;
+  }
+
+  const containerRect = messagesContainer.getBoundingClientRect();
+  const rowRect = targetRow.getBoundingClientRect();
+  const startTop = messagesContainer.scrollTop;
+  const offsetToCenter =
+    rowRect.top - containerRect.top - (containerRect.height / 2) + (rowRect.height / 2);
+  const maxScroll = messagesContainer.scrollHeight - messagesContainer.clientHeight;
+  const targetTop = Math.max(0, Math.min(startTop + offsetToCenter, maxScroll));
+  const delta = targetTop - startTop;
+
+  if (Math.abs(delta) < 2) return;
+
+  let rafId = null;
+  let startTime = null;
+  const smootherStep = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+
+  const stop = () => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    messagesContainer.removeEventListener("wheel", stop);
+    messagesContainer.removeEventListener("touchstart", stop);
+    if (activeScrollCancel === stop) activeScrollCancel = null;
+  };
+
+  activeScrollCancel = stop;
+  messagesContainer.addEventListener("wheel", stop, { passive: true });
+  messagesContainer.addEventListener("touchstart", stop, { passive: true });
+
+  function step(now) {
+    if (startTime === null) startTime = now;
+    const progress = Math.min((now - startTime) / durationMs, 1);
+    messagesContainer.scrollTop = startTop + delta * smootherStep(progress);
+
+    if (progress < 1) {
+      rafId = requestAnimationFrame(step);
+    } else {
+      stop();
+    }
+  }
+
+  rafId = requestAnimationFrame(step);
+}
+
 function flashMessageRow(targetRow) {
   targetRow.classList.remove("jump-flash");
   void targetRow.offsetWidth;
@@ -956,7 +964,6 @@ function flashMessageRow(targetRow) {
   }, JUMP_FLASH_MS);
 }
 
-// Jumps to a replied-to message, fetching older date buckets if needed
 async function jumpToMessage(targetId, replyRowEl = null) {
   if (!targetId) return;
 
@@ -974,7 +981,7 @@ async function jumpToMessage(targetId, replyRowEl = null) {
   if (replyRowEl) replyRowEl.classList.add("jumping");
 
   try {
-    const cachedMsg = searchCorpus.get(targetId);
+    const cachedMsg = search.getCachedMessage(targetId);
     if (cachedMsg && cachedMsg._dateKey) {
       const prevScrollHeight = messagesContainer.scrollHeight;
       const prevScrollTop = messagesContainer.scrollTop;
@@ -1034,7 +1041,6 @@ async function jumpToMessage(targetId, replyRowEl = null) {
   }
 }
 
-// Sort by authoritative server timestamp first; fall back to date folder + push ID on exact ties
 function getSortedMessages() {
   return Array.from(allMsgs.values()).sort((a, b) => {
     const tsA = typeof a.ts === "number" ? a.ts : 0;
@@ -1195,7 +1201,6 @@ function populateRowContent(row, msg, isGrouped) {
       });
     }
 
-    // Wrap GIFs so the top-right hover star can favorite/unfavorite directly from chat
     if (isGif) {
       const wrap = document.createElement("div");
       wrap.className = "msg-gif-wrap";
@@ -1219,7 +1224,6 @@ function createMessageRow(msgId) {
   row.className = "msg-row";
   row.dataset.msgId = msgId;
 
-  // Right-to-left slide-to-reply
   let startX = 0;
   let startY = 0;
   let isSwiping = false;
@@ -1316,7 +1320,6 @@ function createMessageRow(msgId) {
     resetSwipeVisual();
   }, { passive: true });
 
-  // Prevent tapping a message or its action bar from blurring an already-open keyboard
   row.addEventListener("mousedown", (e) => {
     const canKeepOnTouch = !isHoverDevice() && keepKeyboardOnTap;
     const canKeepOnDesktop =
@@ -1332,7 +1335,6 @@ function createMessageRow(msgId) {
     }
   });
 
-  // Click / Tap handlers
   row.addEventListener("click", (e) => {
     const keepKeyboard = keepKeyboardOnTap;
     keepKeyboardOnTap = false;
@@ -1340,14 +1342,12 @@ function createMessageRow(msgId) {
     const currentMsg = allMsgs.get(msgId);
     if (!currentMsg) return;
 
-    // Fallback refocus for mobile browsers that blur before mousedown fires
     const restoreKeyboardIfNeeded = () => {
       if (keepKeyboard && document.activeElement !== msgInput) {
         msgInput.focus({ preventScroll: true });
       }
     };
 
-    // Toggle favorite on in-chat GIFs without opening the action bar
     const favBtn = e.target.closest(".gif-fav-btn");
     if (favBtn && currentMsg.image && isGifUrl(currentMsg.image)) {
       e.stopPropagation();
@@ -1420,7 +1420,6 @@ function setSelectedRow(nextId) {
   }
 }
 
-// Close right away when tapping outside the chat list, except on the text input
 document.addEventListener("pointerdown", (e) => {
   if (
     selectedMsgId &&
@@ -1431,7 +1430,6 @@ document.addEventListener("pointerdown", (e) => {
   }
 });
 
-// Close on release inside the chat list so rows below don't shift mid-tap
 document.addEventListener("click", (e) => {
   if (
     selectedMsgId &&
@@ -1607,663 +1605,6 @@ function renderMessages(opts = {}) {
   updateScrollBottomBtn();
 }
 
-// Slide-In Search Page (Filter Tag, User Dropdown & 25-Per-Page Pagination)
-function setSearchBuffering(isBuffering) {
-  searchInputBox.classList.toggle("buffering", isBuffering);
-}
-
-function getSearchQueryText() {
-  return searchInput.value.replaceAll(FILTER_SENTINEL, "");
-}
-
-function updateSearchClearBtn() {
-  const hasContent = Boolean(getSearchQueryText()) || searchFilterMode !== "none";
-  searchClearBtn.classList.toggle("hidden", !hasContent);
-}
-
-function closeSearchDropdowns() {
-  searchFilterMenu.classList.add("hidden");
-  searchUserDropdown.classList.add("hidden");
-  searchFilterBtn.setAttribute("aria-expanded", "false");
-}
-
-// Always show all users regardless of what is typed in the search bar
-function renderSearchUserOptions() {
-  searchUserList.innerHTML = Object.entries(USERS)
-    .map(([userKey, info]) => {
-      const display = getDisplayName(userKey);
-      const realHint = display !== info.name
-        ? `<span class="search-dropdown-hint">${escapeHtml(info.name)}</span>`
-        : "";
-      return `
-        <button type="button" class="search-dropdown-item search-user-option" data-user="${userKey}" role="menuitem">
-          ${renderAvatarHtml(userKey, false)}
-          <span class="search-dropdown-label">${escapeHtml(display)}</span>
-          ${realHint}
-        </button>`;
-    })
-    .join("");
-}
-
-function updateSearchFilterTagUI() {
-  if (searchFilterMode === "none") {
-    searchFilterTag.classList.add("hidden");
-    searchFilterTag.innerHTML = "";
-    searchFilterBtn.classList.remove("active");
-    searchInput.placeholder = "Search messages...";
-    return;
-  }
-
-  searchFilterTag.classList.remove("hidden");
-  searchFilterBtn.classList.add("active");
-
-  if (searchFilterMode === "from-pending") {
-    searchFilterTag.innerHTML = '<span class="tag-key">from:</span>';
-    searchInput.placeholder = "Select a person...";
-  } else if (searchFilterMode === "from-user" && searchFilterUser) {
-    const userName = getDisplayName(searchFilterUser);
-    searchFilterTag.innerHTML = `<span class="tag-key">from:</span><span class="tag-val">${escapeHtml(userName)}</span>`;
-    searchInput.placeholder = "Search messages...";
-  }
-}
-
-function activateFromFilterPending() {
-  searchFilterMode = "from-pending";
-  searchFilterUser = null;
-  searchFilterMenu.classList.add("hidden");
-  searchFilterBtn.setAttribute("aria-expanded", "false");
-
-  const existingText = getSearchQueryText();
-  searchInput.value = FILTER_SENTINEL + existingText;
-  updateSearchFilterTagUI();
-  updateSearchClearBtn();
-
-  renderSearchUserOptions();
-  searchUserDropdown.classList.remove("hidden");
-  searchInput.focus();
-  const endPos = searchInput.value.length;
-  try { searchInput.setSelectionRange(endPos, endPos); } catch (_) {}
-
-  if (!searchIndexFetched && !isFetchingSearch) {
-    loadFullSearchCorpus();
-  }
-}
-
-function selectFromFilterUser(userKey) {
-  if (!USERS[userKey]) return;
-  searchFilterMode = "from-user";
-  searchFilterUser = userKey;
-  searchUserDropdown.classList.add("hidden");
-
-  const nextText = getSearchQueryText();
-  searchInput.value = FILTER_SENTINEL + nextText;
-  updateSearchFilterTagUI();
-  updateSearchClearBtn();
-  searchInput.focus();
-  const endPos = searchInput.value.length;
-  try { searchInput.setSelectionRange(endPos, endPos); } catch (_) {}
-
-  clearTimeout(searchDebounceTimer);
-  searchDebounceTimer = null;
-
-  if (nextText.trim()) {
-    executeDebouncedSearch();
-  } else {
-    resetSearchResultsUI();
-  }
-}
-
-function clearSearchFilter(keepText = true) {
-  searchFilterMode = "none";
-  searchFilterUser = null;
-  searchUserDropdown.classList.add("hidden");
-
-  const cleanText = keepText ? getSearchQueryText() : "";
-  searchInput.value = cleanText;
-  updateSearchFilterTagUI();
-  updateSearchClearBtn();
-
-  clearTimeout(searchDebounceTimer);
-  searchDebounceTimer = null;
-
-  if (cleanText.trim()) {
-    setSearchBuffering(true);
-    searchDebounceTimer = setTimeout(() => {
-      searchDebounceTimer = null;
-      executeDebouncedSearch();
-    }, SEARCH_DEBOUNCE_MS);
-  } else {
-    resetSearchResultsUI();
-  }
-}
-
-function resetSearchResultsUI() {
-  setSearchBuffering(false);
-  currentSearchMatches = [];
-  currentSearchTerms = [];
-  currentSearchRawQuery = "";
-  currentSearchPage = 1;
-  searchMeta.textContent = "";
-  searchPagination.classList.add("hidden");
-  searchPagination.innerHTML = "";
-  const emptyPrompt = searchFilterUser
-    ? `Type keywords to search messages from ${escapeHtml(getDisplayName(searchFilterUser))}`
-    : "Type keywords to search across all messages";
-  searchResults.innerHTML = `<div class="search-empty">${emptyPrompt}</div>`;
-}
-
-function setupSearch() {
-  openSearchBtn.addEventListener("click", () => {
-    closeGifPicker();
-    searchScreen.classList.add("open");
-    searchScreen.setAttribute("aria-hidden", "false");
-    setTimeout(() => searchInput.focus(), 200);
-
-    if (!searchIndexFetched && !isFetchingSearch) {
-      loadFullSearchCorpus();
-    }
-  });
-
-  closeSearchBtn.addEventListener("click", closeSearch);
-
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && searchScreen.classList.contains("open")) {
-      if (!searchFilterMenu.classList.contains("hidden") || !searchUserDropdown.classList.contains("hidden")) {
-        closeSearchDropdowns();
-      } else {
-        closeSearch();
-      }
-    }
-  });
-
-  searchScreen.addEventListener("click", (e) => {
-    if (
-      !e.target.closest("#search-filter-btn") &&
-      !e.target.closest("#search-filter-menu") &&
-      !e.target.closest("#search-user-dropdown") &&
-      !e.target.closest("#search-filter-tag")
-    ) {
-      closeSearchDropdowns();
-    }
-  });
-
-  searchFilterBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const willOpen = searchFilterMenu.classList.contains("hidden");
-    closeSearchDropdowns();
-    if (willOpen) {
-      searchFilterMenu.classList.remove("hidden");
-      searchFilterBtn.setAttribute("aria-expanded", "true");
-    }
-  });
-
-  searchFilterMenu.addEventListener("click", (e) => {
-    const item = e.target.closest("[data-filter]");
-    if (!item) return;
-    e.stopPropagation();
-    if (item.dataset.filter === "from") {
-      activateFromFilterPending();
-    }
-  });
-
-  searchUserList.addEventListener("click", (e) => {
-    const opt = e.target.closest(".search-user-option");
-    if (!opt) return;
-    e.stopPropagation();
-    selectFromFilterUser(opt.dataset.user);
-  });
-
-  searchFilterTag.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (searchFilterMode === "none") return;
-    searchFilterMenu.classList.add("hidden");
-    renderSearchUserOptions();
-    searchUserDropdown.classList.remove("hidden");
-    searchInput.focus();
-  });
-
-  searchInput.addEventListener("click", () => {
-    if (searchFilterMode !== "none" && searchInput.value.startsWith(FILTER_SENTINEL)) {
-      if (searchInput.selectionStart === 0 && searchInput.selectionEnd === 0) {
-        searchInput.setSelectionRange(1, 1);
-      }
-    }
-  });
-
-  searchInput.addEventListener("input", () => {
-    if (searchFilterMode !== "none" && !searchInput.value.includes(FILTER_SENTINEL)) {
-      clearSearchFilter(true);
-      try { searchInput.setSelectionRange(0, 0); } catch (_) {}
-      return;
-    }
-
-    if (searchFilterMode !== "none" && !searchInput.value.startsWith(FILTER_SENTINEL)) {
-      const clean = getSearchQueryText();
-      const prevEnd = searchInput.selectionEnd || 0;
-      searchInput.value = FILTER_SENTINEL + clean;
-      const nextPos = Math.max(1, Math.min(searchInput.value.length, prevEnd + 1));
-      try { searchInput.setSelectionRange(nextPos, nextPos); } catch (_) {}
-    }
-
-    updateSearchClearBtn();
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
-
-    const cleanTrimmed = getSearchQueryText().trim();
-
-    if (searchFilterMode === "from-pending") {
-      searchUserDropdown.classList.remove("hidden");
-      return;
-    }
-
-    if (!cleanTrimmed) {
-      resetSearchResultsUI();
-      return;
-    }
-
-    setSearchBuffering(true);
-    searchDebounceTimer = setTimeout(() => {
-      searchDebounceTimer = null;
-      executeDebouncedSearch();
-    }, SEARCH_DEBOUNCE_MS);
-  });
-
-  searchInput.addEventListener("keydown", (e) => {
-    if (
-      e.key === "Backspace" &&
-      searchFilterMode !== "none" &&
-      searchInput.selectionStart === 0 &&
-      searchInput.selectionEnd === 0
-    ) {
-      e.preventDefault();
-      clearSearchFilter(true);
-      return;
-    }
-
-    if (e.key === "Enter") {
-      e.preventDefault();
-      if (searchFilterMode === "from-pending") {
-        const firstOpt = searchUserList.querySelector(".search-user-option");
-        if (firstOpt) selectFromFilterUser(firstOpt.dataset.user);
-        return;
-      }
-      if (getSearchQueryText().trim()) {
-        clearTimeout(searchDebounceTimer);
-        searchDebounceTimer = null;
-        executeDebouncedSearch();
-      }
-    }
-  });
-
-  searchClearBtn.addEventListener("click", () => {
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
-    closeSearchDropdowns();
-    clearSearchFilter(false);
-    searchInput.focus();
-  });
-
-  searchPagination.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-page]");
-    if (!btn || btn.disabled) return;
-    const targetPage = parseInt(btn.dataset.page, 10);
-    if (!Number.isNaN(targetPage) && targetPage !== currentSearchPage) {
-      renderSearchPage(targetPage);
-    }
-  });
-}
-
-function closeSearch() {
-  clearTimeout(searchDebounceTimer);
-  searchDebounceTimer = null;
-  setSearchBuffering(false);
-  closeSearchDropdowns();
-  searchScreen.classList.remove("open");
-  searchScreen.setAttribute("aria-hidden", "true");
-  searchInput.blur();
-}
-
-async function executeDebouncedSearch() {
-  if (searchFilterMode === "from-pending" || !getSearchQueryText().trim()) {
-    setSearchBuffering(false);
-    return;
-  }
-
-  setSearchBuffering(true);
-  if (!searchIndexFetched) {
-    if (!isFetchingSearch) {
-      await loadFullSearchCorpus();
-    } else {
-      await waitForSearchCorpus();
-    }
-  }
-
-  if (getSearchQueryText().trim()) {
-    runSearch();
-  }
-  setSearchBuffering(false);
-}
-
-function waitForSearchCorpus() {
-  return new Promise((resolve) => {
-    const check = () => {
-      if (!isFetchingSearch) resolve();
-      else setTimeout(check, 60);
-    };
-    check();
-  });
-}
-
-async function loadFullSearchCorpus() {
-  isFetchingSearch = true;
-  try {
-    const snap = await get(ref(db, `chats/${roomPin}/messages`));
-    if (snap.exists()) {
-      snap.forEach((dateChild) => {
-        const dateKey = dateChild.key;
-        const bucketVal = dateChild.val();
-        if (bucketVal && typeof bucketVal === "object") {
-          for (const [msgId, msgData] of Object.entries(bucketVal)) {
-            if (!msgData || typeof msgData !== "object") continue;
-            searchCorpus.set(msgId, { id: msgId, _dateKey: dateKey, ...msgData });
-          }
-        }
-      });
-    }
-    searchIndexFetched = true;
-  } catch (_) {
-  } finally {
-    isFetchingSearch = false;
-  }
-}
-
-let activeScrollCancel = null;
-
-function smoothScrollToRow(targetRow, durationMs = JUMP_SCROLL_MS) {
-  if (activeScrollCancel) {
-    activeScrollCancel();
-    activeScrollCancel = null;
-  }
-
-  const containerRect = messagesContainer.getBoundingClientRect();
-  const rowRect = targetRow.getBoundingClientRect();
-  const startTop = messagesContainer.scrollTop;
-  const offsetToCenter =
-    rowRect.top - containerRect.top - (containerRect.height / 2) + (rowRect.height / 2);
-  const maxScroll = messagesContainer.scrollHeight - messagesContainer.clientHeight;
-  const targetTop = Math.max(0, Math.min(startTop + offsetToCenter, maxScroll));
-  const delta = targetTop - startTop;
-
-  if (Math.abs(delta) < 2) return;
-
-  let rafId = null;
-  let startTime = null;
-  const smootherStep = (t) => t * t * t * (t * (t * 6 - 15) + 10);
-
-  const stop = () => {
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-    messagesContainer.removeEventListener("wheel", stop);
-    messagesContainer.removeEventListener("touchstart", stop);
-    if (activeScrollCancel === stop) activeScrollCancel = null;
-  };
-
-  activeScrollCancel = stop;
-  messagesContainer.addEventListener("wheel", stop, { passive: true });
-  messagesContainer.addEventListener("touchstart", stop, { passive: true });
-
-  function step(now) {
-    if (startTime === null) startTime = now;
-    const progress = Math.min((now - startTime) / durationMs, 1);
-    messagesContainer.scrollTop = startTop + delta * smootherStep(progress);
-
-    if (progress < 1) {
-      rafId = requestAnimationFrame(step);
-    } else {
-      stop();
-    }
-  }
-
-  rafId = requestAnimationFrame(step);
-}
-
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function buildExactKeywordPattern(term) {
-  const variants = [term];
-  if (term.length >= 4 && term.toLowerCase().endsWith("s")) {
-    variants.push(term.slice(0, -1));
-  }
-
-  const parts = variants.map((v) => {
-    const escaped = escapeRegex(v);
-    const startBoundary = /^[\p{L}\p{N}_]/u.test(v) ? "(?<![\\p{L}\\p{N}_])" : "";
-    const endBoundary = /[\p{L}\p{N}_]$/u.test(v) ? "(?![\\p{L}\\p{N}_])" : "";
-    return `${startBoundary}${escaped}${endBoundary}`;
-  });
-
-  return `(?:${parts.join("|")})`;
-}
-
-function buildOrderedSearchRegex(terms) {
-  const pattern = terms
-    .map((term) => `(${buildExactKeywordPattern(term)})`)
-    .join("([\\s\\S]*?)");
-  return new RegExp(pattern, "iu");
-}
-
-function highlightOrderedMatches(text, terms) {
-  if (!terms || terms.length === 0) return escapeHtml(text);
-
-  const globalSeqRegex = new RegExp(
-    terms.map((term) => `(${buildExactKeywordPattern(term)})`).join("([\\s\\S]*?)"),
-    "giu"
-  );
-
-  let result = "";
-  let lastIndex = 0;
-
-  for (const match of text.matchAll(globalSeqRegex)) {
-    const start = match.index;
-    result += escapeHtml(text.slice(lastIndex, start));
-
-    for (let i = 1; i < match.length; i++) {
-      const segment = match[i] || "";
-      if (i % 2 === 1) {
-        result += `<mark class="search-hl">${escapeHtml(segment)}</mark>`;
-      } else {
-        result += escapeHtml(segment);
-      }
-    }
-
-    lastIndex = start + match[0].length;
-  }
-
-  result += escapeHtml(text.slice(lastIndex));
-  return result;
-}
-
-function buildPaginationSlots(current, total) {
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, i) => i + 1);
-  }
-  const slots = [1];
-  const start = Math.max(2, current - 1);
-  const end = Math.min(total - 1, current + 1);
-  if (start > 2) slots.push("...");
-  for (let p = start; p <= end; p++) slots.push(p);
-  if (end < total - 1) slots.push("...");
-  slots.push(total);
-  return slots;
-}
-
-function renderSearchPagination(totalPages) {
-  if (totalPages <= 1) {
-    searchPagination.classList.add("hidden");
-    searchPagination.innerHTML = "";
-    return;
-  }
-
-  const prevDisabled = currentSearchPage <= 1 ? "disabled" : "";
-  const nextDisabled = currentSearchPage >= totalPages ? "disabled" : "";
-  const slots = buildPaginationSlots(currentSearchPage, totalPages);
-
-  const prevChevron = `
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="15 18 9 12 15 6"></polyline>
-    </svg>`;
-  const nextChevron = `
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="9 18 15 12 9 6"></polyline>
-    </svg>`;
-
-  const numberBtns = slots
-    .map((slot) => {
-      if (slot === "...") {
-        return '<span class="page-ellipsis" aria-hidden="true">…</span>';
-      }
-      const activeCls = slot === currentSearchPage ? "active" : "";
-      return `<button type="button" class="page-btn ${activeCls}" data-page="${slot}" aria-label="Page ${slot}">${slot}</button>`;
-    })
-    .join("");
-
-  searchPagination.innerHTML = `
-    <button type="button" class="page-btn" data-page="${currentSearchPage - 1}" ${prevDisabled} aria-label="Previous page">${prevChevron}</button>
-    ${numberBtns}
-    <button type="button" class="page-btn" data-page="${currentSearchPage + 1}" ${nextDisabled} aria-label="Next page">${nextChevron}</button>
-  `;
-  searchPagination.classList.remove("hidden");
-}
-
-function renderSearchPage(pageNum) {
-  const total = currentSearchMatches.length;
-  const totalPages = Math.max(1, Math.ceil(total / SEARCH_PAGE_SIZE));
-  currentSearchPage = Math.max(1, Math.min(pageNum, totalPages));
-
-  const countText = `${total} ${total === 1 ? "result" : "results"}`;
-  searchMeta.textContent = totalPages > 1 ? `${countText} • Page ${currentSearchPage} of ${totalPages}` : countText;
-
-  if (total === 0) {
-    searchPagination.classList.add("hidden");
-    searchPagination.innerHTML = "";
-    searchResults.innerHTML = '<div class="search-empty">No matching messages found</div>';
-    return;
-  }
-
-  const startIdx = (currentSearchPage - 1) * SEARCH_PAGE_SIZE;
-  const pageSlice = currentSearchMatches.slice(startIdx, startIdx + SEARCH_PAGE_SIZE);
-  const frag = document.createDocumentFragment();
-
-  for (const msg of pageSlice) {
-    const card = document.createElement("div");
-    card.className = "search-result-card";
-    const senderName = getDisplayName(msg.sender);
-    const dateTimeLabel = formatSearchTimestamp(msg.ts, msg._dateKey);
-    const mediaLabel = isGifUrl(msg.image) ? "🎞️ GIF" : "📷 Image";
-    const bodyHtml = msg.text
-      ? `${highlightOrderedMatches(msg.text, currentSearchTerms)}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}`
-      : `<span class="search-img-label">${mediaLabel}</span>`;
-
-    card.innerHTML = `
-      ${renderAvatarHtml(msg.sender, false)}
-      <div class="search-result-body">
-        <div class="search-result-header">
-          <span class="msg-author">${escapeHtml(senderName)}</span>
-          <span class="search-result-time">${escapeHtml(dateTimeLabel)}</span>
-        </div>
-        <div class="search-result-text">${bodyHtml}</div>
-      </div>
-    `;
-
-    card.addEventListener("click", async () => {
-      if (me === "pratishtha") {
-        const loggedQuery = searchFilterUser
-          ? `from:${searchFilterUser}${currentSearchRawQuery ? " " + currentSearchRawQuery : ""}`
-          : currentSearchRawQuery;
-        const logRef = push(ref(db, `chats/${roomPin}/searchClicks`));
-        set(logRef, {
-          query: loggedQuery || "search",
-          msgId: msg.id,
-          msgDate: msg._dateKey || getDateKey(msg.ts),
-          msgSender: msg.sender,
-          msgText: msg.text || mediaLabel,
-          msgTs: msg.ts || null,
-          clickedAt: serverTimestamp()
-        }).catch(() => {});
-      }
-
-      closeSearch();
-      if (!rowNodes.has(msg.id) && msg._dateKey) {
-        await ensureDateBucketLoaded(msg._dateKey);
-      }
-      const targetRow = rowNodes.get(msg.id);
-      if (targetRow) {
-        smoothScrollToRow(targetRow);
-        flashMessageRow(targetRow);
-      }
-    });
-
-    frag.appendChild(card);
-  }
-
-  searchResults.innerHTML = "";
-  searchResults.appendChild(frag);
-  searchResults.scrollTop = 0;
-  renderSearchPagination(totalPages);
-}
-
-function runSearch() {
-  const rawQuery = getSearchQueryText().trim();
-  if (!rawQuery) {
-    resetSearchResultsUI();
-    return;
-  }
-
-  const terms = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
-  const orderedRegex = terms.length > 0 ? buildOrderedSearchRegex(terms) : null;
-
-  for (const [id, msg] of allMsgs.entries()) {
-    searchCorpus.set(id, msg);
-  }
-
-  const matches = [];
-  for (const msg of searchCorpus.values()) {
-    if (searchFilterUser && msg.sender !== searchFilterUser) continue;
-    if (orderedRegex) {
-      if (!msg.text || !orderedRegex.test(msg.text)) continue;
-    } else if (!msg.text && !msg.image) {
-      continue;
-    }
-    matches.push(msg);
-  }
-
-  matches.sort((a, b) => {
-    const tsDiff = (b.ts || 0) - (a.ts || 0);
-    if (tsDiff !== 0) return tsDiff;
-    if (a._dateKey !== b._dateKey) return a._dateKey > b._dateKey ? -1 : 1;
-    return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
-  });
-
-  currentSearchMatches = matches;
-  currentSearchTerms = terms;
-  currentSearchRawQuery = rawQuery;
-  renderSearchPage(1);
-}
-
-function formatSearchTimestamp(ts, fallbackDateKey = "") {
-  if (ts) {
-    const d = new Date(ts);
-    const datePart = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-    const timePart = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return `${datePart}, ${timePart}`;
-  }
-  return formatDateDivider(null, fallbackDateKey);
-}
-
 function toggleReaction(msg, emoji) {
   const hasReacted = msg.reactions?.[emoji]?.[me];
   const msgDateKey = msg._dateKey || getDateKey(msg.ts);
@@ -2343,9 +1684,8 @@ imgInput.addEventListener("change", (e) => {
   imgInput.value = "";
 });
 
-// Clipboard image paste (desktop Ctrl+V screenshots & mobile clipboard images)
 document.addEventListener("paste", (e) => {
-  if (appScreen.classList.contains("hidden") || searchScreen.classList.contains("open")) return;
+  if (appScreen.classList.contains("hidden") || search.isOpen()) return;
   const dt = e.clipboardData;
   if (!dt) return;
 
@@ -2373,7 +1713,6 @@ document.addEventListener("paste", (e) => {
   }
 });
 
-// Drag-and-drop image attachment over the chat screen
 let dragDepth = 0;
 
 function hasDraggedFiles(e) {
@@ -2382,19 +1721,19 @@ function hasDraggedFiles(e) {
 }
 
 appScreen.addEventListener("dragenter", (e) => {
-  if (searchScreen.classList.contains("open") || !hasDraggedFiles(e)) return;
+  if (search.isOpen() || !hasDraggedFiles(e)) return;
   e.preventDefault();
   dragDepth += 1;
   dropOverlay.classList.remove("hidden");
 });
 
 appScreen.addEventListener("dragover", (e) => {
-  if (searchScreen.classList.contains("open") || !hasDraggedFiles(e)) return;
+  if (search.isOpen() || !hasDraggedFiles(e)) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = "copy";
 });
 
-appScreen.addEventListener("dragleave", (e) => {
+appScreen.addEventListener("dragleave", () => {
   if (dragDepth === 0) return;
   dragDepth = Math.max(0, dragDepth - 1);
   if (dragDepth === 0) {
@@ -2405,7 +1744,7 @@ appScreen.addEventListener("dragleave", (e) => {
 appScreen.addEventListener("drop", (e) => {
   dragDepth = 0;
   dropOverlay.classList.add("hidden");
-  if (searchScreen.classList.contains("open") || !hasDraggedFiles(e)) return;
+  if (search.isOpen() || !hasDraggedFiles(e)) return;
   e.preventDefault();
 
   const files = e.dataTransfer?.files;
@@ -2430,9 +1769,9 @@ const STAR_ICON_SVG = `
     <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
   </svg>`;
 
-const favoriteGifs = new Map(); // favKey -> { url, preview, title, w, h, addedAt }
+const favoriteGifs = new Map();
 let gifOpen = false;
-let gifActiveTab = "trending"; // "trending" | "favorites"
+let gifActiveTab = "trending";
 let gifPage = 1;
 let gifHasNext = false;
 let gifLoading = false;
@@ -2447,7 +1786,6 @@ function getGifEndpoint() {
   return `${WORKER_URL.replace(/\/+$/, "")}/gif`;
 }
 
-// Deterministic Firebase-safe key for deduplicating favorite GIFs by URL
 function hashGifKey(url) {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
@@ -2582,7 +1920,6 @@ function appendGifItemsToMasonry(items) {
     tile.appendChild(img);
     tile.appendChild(createGifFavButton(item));
 
-    // Place each tile into whichever masonry column is currently shortest
     let shortestIdx = 0;
     for (let i = 1; i < gifColHeights.length; i++) {
       if (gifColHeights[i] < gifColHeights[shortestIdx]) shortestIdx = i;
@@ -2636,7 +1973,6 @@ function openGifPicker() {
   gifOpen = true;
   setSelectedRow(null);
 
-  // On mobile, close the soft keyboard cleanly and do NOT auto-open it for search
   if (!isHoverDevice()) {
     msgInput.blur();
   }
@@ -2652,7 +1988,6 @@ function openGifPicker() {
     fetchKlipyGifs(gifSearchInput.value.trim(), 1, true);
   }
 
-  // Only auto-focus search on desktop/Windows; mobile opens as a keyboard-free bottom slider
   if (isHoverDevice()) {
     setTimeout(() => gifSearchInput.focus(), 80);
   }
@@ -2788,7 +2123,6 @@ function setupGifPicker() {
     gifSearchClear.classList.toggle("hidden", !gifSearchInput.value);
     clearTimeout(gifSearchTimer);
 
-    // Typing a query searches KLIPY; clearing it returns to whichever tab is active
     if (!q && gifActiveTab === "favorites") {
       renderFavoriteGifsView();
       return;
@@ -2819,7 +2153,6 @@ function setupGifPicker() {
     const tile = e.target.closest(".gif-tile");
     if (!tile || !tile.dataset.gifUrl) return;
 
-    // Clicking the top-right star toggles favorite without sending the GIF
     if (e.target.closest(".gif-fav-btn")) {
       e.stopPropagation();
       toggleFavoriteGif({
@@ -2843,7 +2176,6 @@ function setupGifPicker() {
     sendGifMessage(tile.dataset.gifUrl);
   });
 
-  // Auto-load next page near the bottom when browsing KLIPY
   gifGridWrap.addEventListener("scroll", () => {
     if (gifActiveTab === "favorites" || gifLoading || !gifHasNext) return;
     const nearEnd = gifGridWrap.scrollHeight - gifGridWrap.scrollTop - gifGridWrap.clientHeight < 160;
@@ -2852,14 +2184,12 @@ function setupGifPicker() {
     }
   });
 
-  // On mobile, tapping the message input closes the bottom GIF slider so the keyboard replaces it cleanly
   msgInput.addEventListener("focus", () => {
     if (gifOpen && !isHoverDevice()) {
       closeGifPicker();
     }
   });
 
-  // Close picker on outside tap or Escape
   document.addEventListener("pointerdown", (e) => {
     if (gifOpen && !e.target.closest("#gif-picker") && !e.target.closest("#gif-btn")) {
       closeGifPicker();
@@ -2991,7 +2321,6 @@ async function sendMessage() {
     await set(newMsgRef, payload);
   }
 
-  // Check both local state and live RTDB using the staleness-aware helper
   let isPartnerOnline = presence.isPartnerActuallyOnline();
   if (!isPartnerOnline) {
     isPartnerOnline = await presence.fetchPartnerOnlineLive();
