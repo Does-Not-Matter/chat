@@ -50,64 +50,7 @@ const isStandaloneApp = () =>
   window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
 const isHoverDevice = () =>
   window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-function getChatCacheKey(pin = roomPin) {
-  return pin ? `c4t_cache_${pin}` : "";
-}
-
-function hydrateFromCache() {
-  const key = getChatCacheKey();
-  if (!key) return;
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return;
-    const cached = JSON.parse(raw);
-
-    // Hydrate cached avatars before rendering so profile pictures appear immediately
-    if (cached.avatars && typeof cached.avatars === "object") {
-      avatars = cached.avatars;
-    }
-
-    if (cached.nicknames && typeof cached.nicknames === "object") {
-      nicknames = cached.nicknames;
-      document.getElementById("typing-text").textContent = `${getDisplayName(partner)} is typing...`;
-    }
-
-    if (Array.isArray(cached.msgs) && cached.msgs.length > 0) {
-      for (const m of cached.msgs) {
-        if (!m || !m.id || !m._dateKey) continue;
-        // Flagged so the first live Firebase snapshot cleanly reconciles any deletions
-        allMsgs.set(m.id, { ...m, _fromCache: true });
-      }
-      renderMessages({ forceBottom: true });
-    }
-  } catch (_) {}
-}
-
-function saveChatCache() {
-  const key = getChatCacheKey();
-  if (!key) return;
-  try {
-    // Store only the latest 40 messages without base64 image blobs so writes stay tiny & instant
-    const recent = getSortedMessages()
-      .slice(-40)
-      .map((m) => {
-        const entry = {
-          id: m.id,
-          _dateKey: m._dateKey,
-          sender: m.sender,
-          text: m.text || "",
-          ts: m.ts || 0
-        };
-        if (m.edited) entry.edited = true;
-        if (m.replyTo) entry.replyTo = m.replyTo;
-        if (m.reactions) entry.reactions = m.reactions;
-        return entry;
-      });
-
-    // Include avatars alongside nicknames and recent messages for instant startup paint
-    localStorage.setItem(key, JSON.stringify({ avatars, nicknames, msgs: recent }));
-  } catch (_) {}
-}
+const isGifUrl = (val) => typeof val === "string" && /^https?:\/\//i.test(val);
 
 const presence = createPresenceManager({ db, isHoverDevice });
 
@@ -184,6 +127,7 @@ let currentSearchRawQuery = "";
 let currentSearchPage = 1;
 
 // DOM Elements
+const appLoader = document.getElementById("app-loader");
 const loginScreen = document.getElementById("login-screen");
 const appScreen = document.getElementById("app-screen");
 const pinInput = document.getElementById("pin-input");
@@ -218,6 +162,16 @@ const nicknameResetBtn = document.getElementById("nickname-reset-btn");
 const nicknameCancelBtn = document.getElementById("nickname-cancel-btn");
 const nicknameSaveBtn = document.getElementById("nickname-save-btn");
 
+// GIF Picker DOM Elements
+const gifBtn = document.getElementById("gif-btn");
+const gifPicker = document.getElementById("gif-picker");
+const gifSearchInput = document.getElementById("gif-search-input");
+const gifSearchClear = document.getElementById("gif-search-clear");
+const gifCloseBtn = document.getElementById("gif-close-btn");
+const gifGridWrap = document.getElementById("gif-grid-wrap");
+const gifGrid = document.getElementById("gif-grid");
+const gifStatus = document.getElementById("gif-status");
+
 // Search DOM Elements
 const searchScreen = document.getElementById("search-screen");
 const openSearchBtn = document.getElementById("open-search-btn");
@@ -233,6 +187,50 @@ const searchFilterMenu = document.getElementById("search-filter-menu");
 const searchUserDropdown = document.getElementById("search-user-dropdown");
 const searchUserList = document.getElementById("search-user-list");
 const searchPagination = document.getElementById("search-pagination");
+
+// Snowflake Loading Overlay Gate (waits for presence, avatars, nicknames & initial messages)
+const bootReady = { presence: false, avatars: false, nicknames: false, messages: false };
+let loaderDismissed = false;
+let loaderFallbackTimer = null;
+
+function showAppLoader() {
+  if (!appLoader) return;
+  loaderDismissed = false;
+  appLoader.classList.remove("fading");
+  appLoader.classList.add("active");
+  clearTimeout(loaderFallbackTimer);
+  // Safety valve so an offline or slow network never traps the loader forever
+  loaderFallbackTimer = setTimeout(() => hideAppLoader(), 6000);
+}
+
+function hideAppLoader(immediate = false) {
+  if (!appLoader || loaderDismissed) return;
+  loaderDismissed = true;
+  clearTimeout(loaderFallbackTimer);
+  document.documentElement.classList.remove("has-session");
+
+  if (immediate) {
+    appLoader.classList.remove("active", "fading");
+    return;
+  }
+
+  appLoader.classList.remove("active");
+  appLoader.classList.add("fading");
+  setTimeout(() => {
+    appLoader.classList.remove("fading");
+  }, 440);
+}
+
+function markBootPartReady(part) {
+  if (loaderDismissed || bootReady[part]) return;
+  bootReady[part] = true;
+  if (bootReady.presence && bootReady.avatars && bootReady.nicknames && bootReady.messages) {
+    requestAnimationFrame(() => {
+      snapToBottom(false);
+      hideAppLoader();
+    });
+  }
+}
 
 // Persistent structural nodes inside messagesContainer
 const historyStatusEl = document.createElement("div");
@@ -315,6 +313,7 @@ async function verifyAndEnter(user, pin) {
 
   try {
     await get(ref(db, `chats/${pin}/pinned`));
+    showAppLoader();
     me = user;
     roomPin = pin;
     localStorage.setItem("c4t_user", me);
@@ -322,7 +321,7 @@ async function verifyAndEnter(user, pin) {
     await startChat();
   } catch (_) {
     localStorage.removeItem("c4t_pin");
-    document.documentElement.classList.remove("has-session");
+    hideAppLoader(true);
     loginFx.ensureChainRunning();
     loginError.textContent = "Incorrect PIN.";
   } finally {
@@ -363,27 +362,28 @@ if (!hasSavedSession) {
   loginFx.startChain();
   loginFx.startPhysics();
 } else {
-  // Open immediately from saved session instead of blocking on a PIN round-trip first
+  // Keep snowflake overlay active while all live Firebase streams initialize
   startChat({ verifyPinInBackground: true });
 }
 
 async function startChat({ verifyPinInBackground = false } = {}) {
+  showAppLoader();
   partner = me === "abhi" ? "pratishtha" : "abhi";
   loginScreen.classList.add("hidden");
-  document.documentElement.classList.remove("has-session");
   loginFx.stopAll();
   appScreen.classList.remove("hidden");
   document.getElementById("partner-name").textContent = USERS[partner].name;
   document.getElementById("typing-text").textContent = `${USERS[partner].name} is typing...`;
 
-  // Paint cached recent texts synchronously before Firebase finishes connecting
-  hydrateFromCache();
+  // Clean up any leftover chat cache entry from previous versions
+  try { localStorage.removeItem(`c4t_cache_${roomPin}`); } catch (_) {}
 
-  // Start messages, avatars, nicknames, and presence in parallel (no await waterfall)
+  // Start all live Firebase streams and UI controllers in parallel behind the snowflake loader
   setupMessagesStream();
   setupAvatars();
   setupNicknames();
   setupSearch();
+  setupGifPicker();
 
   presence.start({
     roomPin,
@@ -420,6 +420,7 @@ async function startChat({ verifyPinInBackground = false } = {}) {
       }
 
       updateSeenTag();
+      markBootPartReady("presence");
     }
   });
 
@@ -429,7 +430,6 @@ async function startChat({ verifyPinInBackground = false } = {}) {
       const code = String(err?.code || err?.message || "");
       if (code.includes("PERMISSION_DENIED") || code.includes("permission_denied")) {
         localStorage.removeItem("c4t_pin");
-        localStorage.removeItem(getChatCacheKey());
         window.location.reload();
       }
     });
@@ -446,12 +446,11 @@ async function startChat({ verifyPinInBackground = false } = {}) {
   }
 }
 
-// Cleanly marks offline, stops heartbeats, and wipes saved session + cache while the ice shatters
+// Cleanly marks offline, stops heartbeats, and clears saved login session while the ice shatters
 async function performCleanLogout() {
   clearTimeout(typingTimeout);
   try {
-    const cacheKey = getChatCacheKey();
-    if (cacheKey) localStorage.removeItem(cacheKey);
+    if (roomPin) localStorage.removeItem(`c4t_cache_${roomPin}`);
     localStorage.removeItem("c4t_pin");
     localStorage.removeItem("c4t_user");
   } catch (_) {}
@@ -464,13 +463,13 @@ function setupAvatars() {
   onValue(ref(db, `chats/${roomPin}/avatars`), (snap) => {
     avatars = snap.val() || {};
     renderMessages();
-    saveChatCache();
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions();
     }
     if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
       runSearch();
     }
+    markBootPartReady("avatars");
   });
 
   avatarInput.addEventListener("change", (e) => {
@@ -510,7 +509,6 @@ function setupNicknames() {
     }
 
     renderMessages();
-    saveChatCache();
 
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions();
@@ -525,6 +523,7 @@ function setupNicknames() {
         resetSearchResultsUI();
       }
     }
+    markBootPartReady("nicknames");
   });
 
   const openNicknameModal = () => {
@@ -712,16 +711,8 @@ function setupMessagesStream() {
   onValue(liveQuery, (snap) => {
     const isFirstLiveSnap = !initialLoadDone;
 
-    if (isFirstLiveSnap) {
-      if (snap.size < LIVE_DATE_BUCKETS) {
-        hasMoreHistory = false;
-      }
-      // Drop temporary cached placeholders before ingesting authoritative live buckets
-      for (const [id, msg] of allMsgs.entries()) {
-        if (msg._fromCache) {
-          allMsgs.delete(id);
-        }
-      }
+    if (isFirstLiveSnap && snap.size < LIVE_DATE_BUCKETS) {
+      hasMoreHistory = false;
     }
 
     const addedIds = new Set();
@@ -768,21 +759,23 @@ function setupMessagesStream() {
       addedIds
     });
     updateNewMsgsPill();
-    saveChatCache();
 
     if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
       runSearch();
     }
     initialLoadDone = true;
 
-    // If the latest 2 days don't fill the screen yet, pull older days automatically
-    if (
-      isFirstLiveSnap &&
-      hasMoreHistory &&
-      !isLoadingHistory &&
-      messagesContainer.scrollHeight <= messagesContainer.clientHeight + 80
-    ) {
-      loadOlderMessages();
+    // If the latest 2 days don't fill the screen yet, pull older days behind the snowflake loader
+    if (isFirstLiveSnap) {
+      if (
+        hasMoreHistory &&
+        !isLoadingHistory &&
+        messagesContainer.scrollHeight <= messagesContainer.clientHeight + 80
+      ) {
+        loadOlderMessages().finally(() => markBootPartReady("messages"));
+      } else {
+        markBootPartReady("messages");
+      }
     }
   });
 
@@ -1156,9 +1149,9 @@ function populateRowContent(row, msg, isGrouped) {
       slot.replaceWith(existingImg);
     } else {
       const imgEl = document.createElement("img");
-      imgEl.className = "msg-img";
+      imgEl.className = isGifUrl(msg.image) ? "msg-img msg-gif" : "msg-img";
       imgEl.src = msg.image;
-      imgEl.alt = "Attachment";
+      imgEl.alt = isGifUrl(msg.image) ? "GIF" : "Attachment";
       imgEl.loading = "lazy";
       imgEl.addEventListener("load", () => {
         if (isPinnedToBottom) snapToBottom(false);
@@ -1693,6 +1686,7 @@ function resetSearchResultsUI() {
 
 function setupSearch() {
   openSearchBtn.addEventListener("click", () => {
+    closeGifPicker();
     searchScreen.classList.add("open");
     searchScreen.setAttribute("aria-hidden", "false");
     setTimeout(() => searchInput.focus(), 200);
@@ -2101,9 +2095,10 @@ function renderSearchPage(pageNum) {
     card.className = "search-result-card";
     const senderName = getDisplayName(msg.sender);
     const dateTimeLabel = formatSearchTimestamp(msg.ts, msg._dateKey);
+    const mediaLabel = isGifUrl(msg.image) ? "🎞️ GIF" : "📷 Image";
     const bodyHtml = msg.text
       ? `${highlightOrderedMatches(msg.text, currentSearchTerms)}${msg.edited ? '<span class="edited-tag">(edited)</span>' : ""}`
-      : '<span class="search-img-label">📷 Image</span>';
+      : `<span class="search-img-label">${mediaLabel}</span>`;
 
     card.innerHTML = `
       ${renderAvatarHtml(msg.sender, false)}
@@ -2127,7 +2122,7 @@ function renderSearchPage(pageNum) {
           msgId: msg.id,
           msgDate: msg._dateKey || getDateKey(msg.ts),
           msgSender: msg.sender,
-          msgText: msg.text || "📷 Image",
+          msgText: msg.text || mediaLabel,
           msgTs: msg.ts || null,
           clickedAt: serverTimestamp()
         }).catch(() => {});
@@ -2209,7 +2204,11 @@ function toggleReaction(msg, emoji) {
 
 function triggerReply(msg) {
   clearContext();
-  replyingTo = { id: msg.id, sender: msg.sender, text: msg.text || "📷 Image" };
+  replyingTo = {
+    id: msg.id,
+    sender: msg.sender,
+    text: msg.text || (isGifUrl(msg.image) ? "🎞️ GIF" : "📷 Image")
+  };
   document.getElementById("context-label").textContent = `Replying to ${getDisplayName(msg.sender)}`;
   document.getElementById("context-text").textContent = replyingTo.text;
   document.getElementById("context-preview").classList.remove("hidden");
@@ -2356,6 +2355,215 @@ imageCancelBtn.addEventListener("click", () => {
   pendingImageBase64 = null;
   document.getElementById("image-preview-bar").classList.add("hidden", "uploading");
 });
+
+// KLIPY GIF Picker (GIFs only via Cloudflare Worker)
+let gifOpen = false;
+let gifPage = 1;
+let gifHasNext = false;
+let gifLoading = false;
+let gifActiveQuery = "";
+let gifSearchTimer = null;
+let gifReqSeq = 0;
+
+function getGifEndpoint() {
+  return `${WORKER_URL.replace(/\/+$/, "")}/gif`;
+}
+
+function closeGifPicker() {
+  if (!gifOpen || !gifPicker) return;
+  gifOpen = false;
+  gifPicker.classList.add("hidden");
+  gifPicker.setAttribute("aria-hidden", "true");
+  gifBtn.classList.remove("active");
+  gifBtn.setAttribute("aria-expanded", "false");
+}
+
+function openGifPicker() {
+  if (gifOpen || !gifPicker) return;
+  gifOpen = true;
+  setSelectedRow(null);
+  gifPicker.classList.remove("hidden");
+  gifPicker.setAttribute("aria-hidden", "false");
+  gifBtn.classList.add("active");
+  gifBtn.setAttribute("aria-expanded", "true");
+
+  if (gifGrid.children.length === 0) {
+    fetchKlipyGifs("", 1, true);
+  }
+  setTimeout(() => gifSearchInput.focus(), 60);
+}
+
+async function fetchKlipyGifs(queryText, page = 1, reset = false) {
+  if (!WORKER_URL.startsWith("http")) {
+    gifStatus.textContent = "Worker URL not configured.";
+    return;
+  }
+
+  const seq = ++gifReqSeq;
+  gifLoading = true;
+  gifActiveQuery = queryText;
+
+  if (reset) {
+    gifGrid.innerHTML = "";
+    gifGridWrap.scrollTop = 0;
+    gifPage = 1;
+    gifHasNext = false;
+  }
+  gifStatus.textContent = reset ? "Loading GIFs..." : "Loading more...";
+
+  try {
+    const params = new URLSearchParams({
+      page: String(page),
+      per_page: "24",
+      cid: `c4t_${me || "guest"}`
+    });
+    if (queryText) params.set("q", queryText);
+
+    const res = await fetch(`${getGifEndpoint()}?${params.toString()}`);
+    if (seq !== gifReqSeq) return;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const data = await res.json();
+    if (seq !== gifReqSeq) return;
+
+    const items = Array.isArray(data.items) ? data.items : [];
+    gifPage = data.page || page;
+    gifHasNext = Boolean(data.hasNext);
+
+    if (items.length === 0 && reset) {
+      gifStatus.textContent = queryText ? "No GIFs found" : "Could not load trending GIFs";
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "gif-tile";
+      btn.dataset.gifUrl = item.url;
+      btn.title = item.title || "Send GIF";
+
+      const img = document.createElement("img");
+      img.src = item.preview;
+      img.alt = item.title || "GIF";
+      img.loading = "lazy";
+      img.decoding = "async";
+      btn.appendChild(img);
+      frag.appendChild(btn);
+    }
+
+    gifGrid.appendChild(frag);
+    gifStatus.textContent = gifHasNext ? "" : (gifGrid.children.length > 0 ? "End of results" : "");
+  } catch (_) {
+    if (seq === gifReqSeq) {
+      gifStatus.textContent = "Could not reach KLIPY right now.";
+    }
+  } finally {
+    if (seq === gifReqSeq) {
+      gifLoading = false;
+    }
+  }
+}
+
+async function sendGifMessage(gifUrl) {
+  if (!gifUrl || isSendingImage) return;
+  closeGifPicker();
+  dismissUnreadBar();
+
+  const nowDateKey = getDateKey(presence.getServerNow());
+  const newMsgRef = push(ref(db, `chats/${roomPin}/messages/${nowDateKey}`));
+  const replySnapshot = replyingTo;
+
+  const payload = {
+    sender: me,
+    text: "",
+    image: gifUrl,
+    ts: serverTimestamp()
+  };
+  if (replySnapshot) payload.replyTo = replySnapshot;
+
+  clearContext();
+  await set(newMsgRef, payload);
+
+  // Check both local state and live RTDB using the staleness-aware presence manager
+  let isPartnerOnline = presence.isPartnerActuallyOnline();
+  if (!isPartnerOnline) {
+    isPartnerOnline = await presence.fetchPartnerOnlineLive();
+  }
+  const partnerToken = presence.getPartnerToken();
+
+  if (partnerToken && !isPartnerOnline && WORKER_URL.startsWith("http")) {
+    fetch(WORKER_URL, {
+      method: "POST",
+      keepalive: true,
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+      body: JSON.stringify({
+        token: partnerToken,
+        title: USERS[me].name,
+        body: "🎞️ Sent a GIF",
+        url: location.href,
+        tag: `chat4two-${me}`
+      })
+    }).catch(() => {});
+  }
+}
+
+function setupGifPicker() {
+  if (!gifBtn || !gifPicker) return;
+
+  gifBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (gifOpen) closeGifPicker();
+    else openGifPicker();
+  });
+
+  gifCloseBtn.addEventListener("click", closeGifPicker);
+
+  gifSearchInput.addEventListener("input", () => {
+    const q = gifSearchInput.value.trim();
+    gifSearchClear.classList.toggle("hidden", !gifSearchInput.value);
+    clearTimeout(gifSearchTimer);
+    gifSearchTimer = setTimeout(() => {
+      fetchKlipyGifs(q, 1, true);
+    }, 380);
+  });
+
+  gifSearchClear.addEventListener("click", () => {
+    gifSearchInput.value = "";
+    gifSearchClear.classList.add("hidden");
+    clearTimeout(gifSearchTimer);
+    fetchKlipyGifs("", 1, true);
+    gifSearchInput.focus();
+  });
+
+  gifGrid.addEventListener("click", (e) => {
+    const tile = e.target.closest(".gif-tile");
+    if (!tile || !tile.dataset.gifUrl) return;
+    sendGifMessage(tile.dataset.gifUrl);
+  });
+
+  // Auto-load next page near the bottom of the GIF drawer
+  gifGridWrap.addEventListener("scroll", () => {
+    if (gifLoading || !gifHasNext) return;
+    const nearEnd = gifGridWrap.scrollHeight - gifGridWrap.scrollTop - gifGridWrap.clientHeight < 140;
+    if (nearEnd) {
+      fetchKlipyGifs(gifActiveQuery, gifPage + 1, false);
+    }
+  });
+
+  // Close drawer on outside tap or Escape
+  document.addEventListener("pointerdown", (e) => {
+    if (gifOpen && !e.target.closest("#gif-picker") && !e.target.closest("#gif-btn")) {
+      closeGifPicker();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && gifOpen) {
+      closeGifPicker();
+    }
+  });
+}
 
 // Sending & Typing State
 function autoResizeInput() {
