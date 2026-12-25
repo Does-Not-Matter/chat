@@ -55,12 +55,6 @@ export function createLoginFx({
   };
   const fxParticles = [];
 
-  function vibe(pattern) {
-    if (typeof navigator.vibrate === "function") {
-      try { navigator.vibrate(pattern); } catch (_) {}
-    }
-  }
-
   function getViewport() {
     const vv = window.visualViewport;
     return {
@@ -187,7 +181,6 @@ export function createLoginFx({
       pinInput.disabled = false;
       loginBtn.disabled = false;
       pinFreezeWrap.classList.add("unlocked");
-      vibe([24, 20, 38]);
     }
   }
 
@@ -226,11 +219,9 @@ export function createLoginFx({
       cardPhys.wallHits += 1;
       const nextStage = Math.min(4, 1 + cardPhys.wallHits);
       if (nextStage < 4) {
-        vibe(nextStage === 2 ? 20 : 24);
       }
       setIceStage(nextStage);
     } else if (impactSpeed > 180) {
-      vibe(12);
     }
 
     const { vw } = getViewport();
@@ -394,10 +385,8 @@ export function createLoginFx({
           const impact = cardPhys.vy;
           if (cardPhys.state === "falling" && !cardPhys.floorHitOnce && impact > 160) {
             cardPhys.floorHitOnce = true;
-            vibe(26);
             setIceStage(1);
           } else if (impact > 280) {
-            vibe(12);
           }
           cardPhys.vy = impact > 150 ? -impact * 0.28 : 0;
           cardPhys.vx *= 0.94;
@@ -503,7 +492,6 @@ export function createLoginFx({
         spawnParticle("nail", cardPhys.cx + cardPhys.w / 2 - 18, cardPhys.cy - cardPhys.h / 2 + 18, 95, -180, 7, 0.75, 9);
         cardPhys.state = "hanging";
         cardPhys.omega = 2.6;
-        vibe(16);
         ensureLoginLoop();
         return;
       }
@@ -517,7 +505,6 @@ export function createLoginFx({
         cardPhys.vx = -cardPhys.omega * (cardPhys.cy - cardPhys.nailY) * 0.16;
         cardPhys.vy = 55;
         cardPhys.omega = cardPhys.omega * 0.25 - 0.35;
-        vibe(14);
         ensureLoginLoop();
         return;
       }
@@ -725,7 +712,6 @@ export function createLoginFx({
   function turnLightOn() {
     if (lightActivated) return;
     lightActivated = true;
-    vibe([22, 14, 10]);
     loginScreen.classList.add("light-on");
   }
 
@@ -765,10 +751,8 @@ export function createLoginFx({
 
         if (!chainState.pullArmed && chainState.housingPull >= CLICK_THRESHOLD) {
           chainState.pullArmed = true;
-          vibe(18);
         } else if (chainState.pullArmed && chainState.housingPull < CLICK_THRESHOLD - 2) {
           chainState.pullArmed = false;
-          vibe(8);
         }
 
         const absDX = Math.abs(rawDX);
@@ -902,7 +886,6 @@ export function createLoginFx({
         if (p >= 1) {
           chainState.zipPhase = "zipping";
           chainState.zipTime = 0;
-          vibe(10);
         }
       } else if (chainState.zipPhase === "zipping") {
         const t = Math.min(1, chainState.zipTime / ZIP_UP_DUR);
@@ -934,7 +917,6 @@ export function createLoginFx({
           chainState.zipPhase = "canopy";
           chainState.zipTime = 0;
           chainState.zipCanopyY = 0;
-          vibe(14);
         }
       } else if (chainState.zipPhase === "canopy") {
         if (chainState.zipTime <= ZIP_BONK_DUR) {
@@ -1297,7 +1279,6 @@ export function createLoginFx({
         chainState.zipStartAnchorX = chainState.anchorX;
         chainState.zipStartAngle = chainState.smoothFobAngle;
         chainCanvas.style.pointerEvents = "none";
-        vibe(14);
       }
     };
 
