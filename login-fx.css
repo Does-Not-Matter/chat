@@ -1,0 +1,612 @@
+/* LOGIN GATE */
+#login-screen {
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+  background: var(--bg-tertiary);
+  overflow: hidden;
+  user-select: none;
+}
+
+.fx-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 40;
+}
+
+/* Skip dark overlay & chain flash while auto-logging in a saved session */
+html.has-session #login-screen,
+html.has-session #light-darkness,
+html.has-session #chain-canvas {
+  display: none !important;
+}
+
+/* Overhead Pull-Chain Light Switch */
+.light-cone {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 68% 54% at 50% 0%, rgba(162, 176, 214, 0.14) 0%, rgba(102, 114, 152, 0.06) 45%, transparent 78%),
+    radial-gradient(circle at 50% 48%, rgba(255, 246, 224, 0.04) 0%, transparent 55%);
+  transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#login-screen.light-on .light-cone {
+  opacity: 1;
+}
+
+#login-screen:not(.light-on) .login-card {
+  pointer-events: none;
+}
+
+.light-darkness {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: radial-gradient(
+    ellipse 85% 65% at 50% 10%,
+    rgba(12, 15, 22, 0.94) 0%,
+    rgba(6, 8, 12, 0.975) 56%,
+    rgba(2, 3, 5, 0.992) 100%
+  );
+  pointer-events: auto;
+  will-change: opacity;
+}
+
+#login-screen.light-on .light-darkness {
+  pointer-events: none;
+  animation: bulbIgnite 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes bulbIgnite {
+  0% { opacity: 1; }
+  14% { opacity: 0.36; }
+  26% { opacity: 0.68; }
+  44% { opacity: 0.14; }
+  100% { opacity: 0; }
+}
+
+.chain-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 32;
+  touch-action: none;
+  pointer-events: auto;
+  will-change: transform, opacity;
+  transition: opacity 0.36s ease, transform 0.42s cubic-bezier(0.4, 0, 1, 1);
+}
+
+.chain-canvas.chain-gone {
+  opacity: 0;
+  transform: translateY(-48px);
+  pointer-events: none;
+}
+
+.login-card {
+  position: relative;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.34);
+  padding: 30px 24px 24px;
+  border-radius: 20px;
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  touch-action: none;
+  z-index: 10;
+  will-change: transform;
+}
+
+.card-shadow-tight {
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  box-shadow: 0 5px 14px -2px rgba(0, 0, 0, 0.74);
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+  will-change: opacity;
+}
+
+.login-card.physics-active {
+  cursor: grab;
+}
+.login-card.dragging {
+  cursor: grabbing;
+}
+
+/* Top Corner Picture-Frame Nails */
+.card-nail {
+  position: absolute;
+  top: 15px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 32%, #d5d9e2 0%, #6d7380 58%, #34373e 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), inset 0 0.5px 0 rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.nail-left { left: 15px; }
+.nail-right { right: 15px; }
+.card-nail.snapped {
+  opacity: 0;
+  transform: scale(0.4);
+}
+
+.brand-badge {
+  align-self: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.login-card h1 {
+  font-family: 'Dancing Script', cursive;
+  font-size: 36px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--text-header);
+  letter-spacing: 0.4px;
+  line-height: 1.15;
+}
+
+.subtitle {
+  font-size: 13px;
+  color: var(--text-muted);
+  text-align: center;
+  margin-top: -6px;
+}
+
+.user-selector {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.user-btn {
+  padding: 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.user-btn.active {
+  background: var(--accent-solid);
+  color: #fff;
+  border-color: var(--accent-solid);
+}
+
+/* Frozen PIN Box Wrapper */
+.pin-freeze-wrap {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  transition: transform 0.2s ease;
+}
+
+#pin-input {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: block;
+  padding: 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  caret-color: transparent;
+  font-size: 18px;
+  text-align: center;
+  letter-spacing: 5px;
+  outline: none;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+}
+
+#pin-input::selection {
+  background: transparent;
+  color: transparent;
+}
+
+#pin-input:disabled {
+  pointer-events: none;
+  background: #14202b;
+  border-color: rgba(88, 174, 228, 0.4);
+}
+
+#pin-input:not(:disabled) {
+  touch-action: auto;
+  user-select: auto;
+}
+
+#pin-input:focus {
+  border-color: var(--accent-solid);
+  box-shadow: 0 0 0 2px rgba(88, 101, 242, 0.25);
+}
+
+.pin-mask-display {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: 5px;
+  padding-left: 5px;
+  color: #fff;
+  transition: color 0.25s ease;
+}
+
+.pin-mask-display.is-placeholder {
+  color: rgba(148, 155, 164, 0.65);
+}
+
+#pin-input:disabled + .pin-mask-display {
+  color: rgba(132, 198, 236, 0.34);
+}
+
+.pin-freeze-wrap.unlocked #pin-input {
+  animation: thawPulse 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes thawPulse {
+  0% { box-shadow: 0 0 0 0 rgba(104, 196, 245, 0.62); }
+  100% { box-shadow: 0 0 0 10px rgba(104, 196, 245, 0); }
+}
+
+.ice-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: 12px;
+  pointer-events: none;
+  overflow: hidden;
+  transform: translateZ(0);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.ice-frost {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 14% 12%, rgba(92, 188, 238, 0.28) 0%, transparent 46%),
+    radial-gradient(ellipse at 86% 88%, rgba(44, 134, 196, 0.3) 0%, transparent 50%),
+    linear-gradient(122deg, rgba(64, 158, 214, 0.26) 0%, rgba(16, 48, 76, 0.2) 46%, rgba(84, 180, 232, 0.22) 100%),
+    linear-gradient(108deg, transparent 30%, rgba(132, 212, 250, 0.1) 44%, transparent 54%);
+  border: 1px solid rgba(98, 188, 238, 0.48);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 18px rgba(10, 44, 72, 0.5),
+    inset 0 0 6px rgba(82, 178, 230, 0.22),
+    inset 0 1px 0 rgba(164, 224, 252, 0.28);
+  transition: opacity 0.22s ease;
+}
+
+/* Snowflake Theme inside Frozen Box */
+.ice-snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+.sf {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.15;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sf-bg {
+  color: rgba(118, 204, 248, 0.45);
+  opacity: 0.16;
+  stroke-width: 0.95;
+}
+
+.sf-mid {
+  color: rgba(138, 214, 252, 0.62);
+  opacity: 0.34;
+  stroke-width: 1.1;
+}
+
+.sf-soft {
+  color: rgba(146, 220, 255, 0.72);
+  opacity: 0.38;
+  stroke-width: 1.05;
+}
+
+.sf-edge {
+  color: rgba(164, 228, 255, 0.85);
+  opacity: 0.46;
+  stroke-width: 1.15;
+}
+
+.sf-hero {
+  color: rgba(182, 236, 255, 0.92);
+  opacity: 0.56;
+  stroke-width: 1.2;
+}
+
+.sf-dot {
+  fill: rgba(180, 232, 255, 0.38);
+}
+
+.pin-freeze-wrap[data-ice-stage="1"] .ice-snow { opacity: 0.9; }
+.pin-freeze-wrap[data-ice-stage="2"] .ice-snow { opacity: 0.76; }
+.pin-freeze-wrap[data-ice-stage="3"] .ice-snow { opacity: 0.58; }
+
+/* Progressive Ice Damage Stages */
+.pin-freeze-wrap[data-ice-stage="1"] .crack-l1 { opacity: 1; }
+.pin-freeze-wrap[data-ice-stage="1"] .ice-frost { opacity: 0.9; }
+
+.pin-freeze-wrap[data-ice-stage="2"] .crack-l1,
+.pin-freeze-wrap[data-ice-stage="2"] .crack-l2 { opacity: 1; }
+.pin-freeze-wrap[data-ice-stage="2"] .ice-frost { opacity: 0.78; }
+
+.pin-freeze-wrap[data-ice-stage="3"] .crack-l1,
+.pin-freeze-wrap[data-ice-stage="3"] .crack-l2,
+.pin-freeze-wrap[data-ice-stage="3"] .crack-l3 { opacity: 1; }
+.pin-freeze-wrap[data-ice-stage="3"] .ice-frost {
+  opacity: 0.64;
+  border-color: rgba(124, 204, 244, 0.62);
+}
+
+.pin-freeze-wrap[data-ice-stage="4"] .ice-overlay {
+  opacity: 0;
+  transform: scale(1.06);
+}
+
+.ice-cracks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.crack-layer {
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.crack-shadow {
+  fill: none;
+  stroke: rgba(4, 18, 34, 0.65);
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: translate(0.35px, 0.45px);
+}
+
+.crack-main {
+  fill: none;
+  stroke: rgba(176, 228, 255, 0.86);
+  stroke-width: 0.72;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.crack-fine {
+  fill: none;
+  stroke: rgba(138, 212, 248, 0.52);
+  stroke-width: 0.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.crack-facet {
+  fill: rgba(106, 196, 242, 0.08);
+  stroke: none;
+}
+
+.crack-facet-strong {
+  fill: rgba(114, 204, 248, 0.12);
+}
+
+.pin-freeze-wrap.ice-hit {
+  animation: iceJolt 0.18s ease-out;
+}
+
+@keyframes iceJolt {
+  0% { transform: scale(1); }
+  35% { transform: scale(0.975) translateX(-1.5px); }
+  70% { transform: scale(1.01) translateX(1.5px); }
+  100% { transform: scale(1); }
+}
+
+.primary-btn {
+  padding: 13px;
+  border-radius: 12px;
+  border: none;
+  background: var(--accent-solid);
+  color: #fff;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.12s ease, opacity 0.25s ease;
+}
+
+.primary-btn:active { transform: scale(0.98); }
+.primary-btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* DOUBLE-TAP LOGOUT TITLE & FULLSCREEN ICE OVERLAY */
+.logout-brand-trigger {
+  cursor: pointer;
+  touch-action: manipulation;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.logout-ice-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+}
+
+/* Matches the dark pull-chain room so shattering ice drops seamlessly into the login gate */
+.logout-ice-darkness {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 85% 65% at 50% 10%,
+    rgba(12, 15, 22, 0.96) 0%,
+    rgba(6, 8, 12, 0.99) 56%,
+    rgba(2, 3, 5, 1) 100%
+  );
+  transition: opacity 0.24s ease;
+}
+
+.logout-ice-darkness.visible {
+  opacity: 1;
+}
+
+.logout-ice-canvas {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+/* REVOLVING SNOWFLAKE LOADING SCREEN (GPU COMPOSITOR-ISOLATED) */
+.app-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: strict;
+  will-change: opacity;
+  transition:
+    opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0.52s;
+}
+
+html.has-session .app-loader {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: none;
+}
+
+.app-loader.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 0.24s ease-out,
+    visibility 0s linear 0s;
+}
+
+.app-loader.instant-hide {
+  transition: none !important;
+}
+
+.loader-scale-wrap {
+  position: relative;
+  width: 122px;
+  height: 122px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: scale(0.93) translateZ(0);
+  will-change: transform;
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.has-session .loader-scale-wrap,
+.app-loader.active .loader-scale-wrap {
+  transform: scale(1) translateZ(0);
+}
+
+.loader-glow {
+  position: absolute;
+  inset: -28px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 68%);
+  pointer-events: none;
+}
+
+/* Dedicated plain div layer so rotation stays 100% off the main thread */
+.loader-spin-layer {
+  width: 100%;
+  height: 100%;
+  contain: layout style paint;
+  backface-visibility: hidden;
+  will-change: transform;
+  animation: snowflakeRevolve 7.5s linear infinite;
+  animation-play-state: paused;
+}
+
+html.has-session .loader-spin-layer,
+.app-loader.active .loader-spin-layer,
+.app-loader.spinning .loader-spin-layer {
+  animation-play-state: running;
+}
+
+.loader-snowflake {
+  width: 100%;
+  height: 100%;
+  display: block;
+  color: #ffffff;
+}
+
+.loader-sf-strokes {
+  fill: none;
+  stroke: #ffffff;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@keyframes snowflakeRevolve {
+  from { transform: rotate(0deg) translateZ(0); }
+  to { transform: rotate(360deg) translateZ(0); }
+}
