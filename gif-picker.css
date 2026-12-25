@@ -1,0 +1,412 @@
+/* COMPOSER GIF BUTTON */
+.gif-trigger-btn {
+  height: 30px;
+  padding: 0 7px;
+  margin-bottom: 2px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.gif-trigger-btn:hover,
+.gif-trigger-btn:active {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+.gif-trigger-btn:active {
+  transform: scale(0.94);
+}
+
+.gif-trigger-btn.active {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: #ffffff;
+}
+
+/* MOBILE DEFAULT: SMOOTH SLIDER DRAWER BELOW THE TEXT INPUT */
+.gif-picker {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-top: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-top 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease;
+}
+
+.gif-picker.open {
+  grid-template-rows: 1fr;
+  margin-top: 8px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.gif-picker-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gif-picker-panel {
+  height: min(325px, 44dvh);
+  background: var(--bg-secondary);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* WINDOWS / DESKTOP: ~50% LARGER FLOATING DISCORD-STYLE POPOVER */
+@media (hover: hover) and (pointer: fine) {
+  .gif-picker {
+    display: block;
+    position: absolute;
+    right: 12px;
+    bottom: calc(100% + 6px);
+    z-index: 35;
+    margin-top: 0;
+    width: min(512px, calc(100vw - 24px));
+    height: min(546px, 70dvh);
+    max-height: calc(100dvh - 110px);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(8px) scale(0.96);
+    transform-origin: bottom right;
+    transition:
+      opacity 0.16s ease,
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0.18s;
+  }
+
+  .gif-picker.open {
+    margin-top: 0;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0) scale(1);
+    transition:
+      opacity 0.16s ease,
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0s;
+  }
+
+  .gif-picker-clip,
+  .gif-picker-panel {
+    width: 100%;
+    height: 100%;
+  }
+
+  .gif-picker-panel {
+    border-radius: 12px;
+    border-color: rgba(255, 255, 255, 0.11);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52);
+  }
+}
+
+.gif-picker-header {
+  padding: 8px 10px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.gif-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gif-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.gif-tab:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+}
+
+.gif-tab.active {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--text-header);
+}
+
+.gif-tab[data-tab="favorites"].active svg {
+  color: #faa61a;
+}
+
+.gif-fav-count {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.gif-search-row {
+  padding: 0 10px 8px;
+  border-bottom: 1px solid #232428;
+  flex-shrink: 0;
+}
+
+.gif-search-box {
+  width: 100%;
+  height: 33px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 0.15s ease;
+}
+
+.gif-search-box:focus-within {
+  border-color: var(--accent-solid);
+}
+
+#gif-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-header);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+#gif-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.gif-close-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.13s ease, color 0.13s ease;
+}
+
+.gif-close-btn:hover,
+.gif-close-btn:active {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-header);
+}
+
+.gif-grid-wrap {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 8px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: #1e1f22 #2b2d31;
+}
+
+.gif-grid-wrap::-webkit-scrollbar {
+  width: 6px;
+}
+
+.gif-grid-wrap::-webkit-scrollbar-thumb {
+  background: #1e1f22;
+  border-radius: 999px;
+}
+
+.gif-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.65px;
+  color: var(--text-muted);
+  padding: 2px 2px 6px;
+  user-select: none;
+}
+
+/* Compact Discord-style Masonry (2 cols mobile, 3 cols desktop) */
+.gif-masonry {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.gif-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gif-tile {
+  position: relative;
+  width: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-tertiary);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.14s ease;
+}
+
+.gif-tile:hover,
+.gif-tile:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-solid);
+  outline: none;
+}
+
+.gif-tile:active {
+  transform: scale(0.97);
+}
+
+.gif-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.gif-tile img.loaded {
+  opacity: 1;
+}
+
+/* TOP-RIGHT FAVORITE STAR (EMPTY OUTLINE ON HOVER, FILLED GOLD WHEN FAVORITED) */
+.gif-fav-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(18, 19, 22, 0.72);
+  color: #e3e5e8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.76;
+  transition: opacity 0.14s ease, background 0.14s ease, transform 0.12s ease, color 0.14s ease;
+}
+
+.gif-fav-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: fill 0.15s ease, stroke 0.15s ease, transform 0.15s ease;
+}
+
+.gif-fav-btn:hover {
+  background: rgba(18, 19, 22, 0.92);
+  color: #ffffff;
+}
+
+.gif-fav-btn:active {
+  transform: scale(0.88);
+}
+
+.gif-fav-btn.is-fav {
+  opacity: 1;
+  color: #faa61a;
+}
+
+.gif-fav-btn.is-fav svg {
+  fill: #faa61a;
+  stroke: #faa61a;
+}
+
+/* On desktop/Windows, keep un-favorited empty star hidden until hovered over */
+@media (hover: hover) and (pointer: fine) {
+  .gif-fav-btn {
+    opacity: 0;
+  }
+
+  .gif-tile:hover .gif-fav-btn,
+  .gif-tile:focus-within .gif-fav-btn,
+  .msg-gif-wrap:hover .gif-fav-btn,
+  .msg-gif-wrap:focus-within .gif-fav-btn,
+  .gif-fav-btn.is-fav {
+    opacity: 1;
+  }
+}
+
+.gif-status {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 14px 6px;
+}
+
+.gif-picker-footer {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-top: 1px solid #232428;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+  text-align: right;
+  user-select: none;
+}
+
+/* IN-CHAT GIF WRAPPER FOR HOVER FAVORITE STAR */
+.msg-gif-wrap {
+  position: relative;
+  display: inline-block;
+  margin-top: 6px;
+  border-radius: 8px;
+  overflow: hidden;
+  line-height: 0;
+}
+
+.msg-gif {
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 8px;
+  margin-top: 0;
+  display: block;
+}
