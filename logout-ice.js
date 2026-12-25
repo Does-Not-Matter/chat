@@ -10,12 +10,6 @@ const SHATTER_DURATION = 0.86;
 const MAX_HITS = 6;
 const HIT_COOLDOWN_MS = 85;
 
-function vibe(pattern) {
-  if (typeof navigator.vibrate === "function") {
-    try { navigator.vibrate(pattern); } catch (_) {}
-  }
-}
-
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
 }
@@ -464,7 +458,6 @@ export function initLogoutIce({ triggerEl, onBeforeShatter, onLogoutComplete }) 
     phase = "shattering";
     phaseTime = 0;
     shakeAmp = 12;
-    vibe([26, 16, 44]);
 
     shatterChunks = buildShatterChunks(hitX, hitY, w, h);
     spawnHitParticles(hitX, hitY, 30);
@@ -507,7 +500,6 @@ export function initLogoutIce({ triggerEl, onBeforeShatter, onLogoutComplete }) 
     }
 
     shakeAmp = 4 + hits * 1.45;
-    vibe(14 + hits * 3);
     fractures.push(createFractureCluster(x, y, hits, w, h));
     spawnHitParticles(x, y, 12 + hits * 2);
   };
@@ -846,7 +838,6 @@ export function initLogoutIce({ triggerEl, onBeforeShatter, onLogoutComplete }) 
     }
     document.addEventListener("keydown", onKeyDown);
 
-    vibe(14);
     lastTs = performance.now();
     rafId = requestAnimationFrame(step);
   };
