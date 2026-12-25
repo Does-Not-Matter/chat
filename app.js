@@ -4,23 +4,10 @@ import {
   onValue, serverTimestamp, query, orderByKey, limitToLast, endBefore, startAt, endAt
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
+import { firebaseConfig, VAPID_KEY, WORKER_URL } from "./config.js";
 import { createLoginFx } from "./login-fx.js?v=2";
 import { createPresenceManager } from "./presence.js?v=2";
 import { initLogoutIce } from "./logout-ice.js?v=2";
-
-// ====== 1. PASTE YOUR CONFIG HERE ======
-const firebaseConfig = {
-  apiKey: "AIzaSyBzABYwXXnnRXejpLxnKkSrKd-cS3uAERY",
-  authDomain: "chat4two-1e7cc.firebaseapp.com",
-  databaseURL: "https://chat4two-1e7cc-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "chat4two-1e7cc",
-  storageBucket: "chat4two-1e7cc.firebasestorage.app",
-  messagingSenderId: "265330573704",
-  appId: "1:265330573704:web:6df3b692c2c33a9dfefa3d"
-};
-const VAPID_KEY = "BGz_9IPVpWhqS5T7kXtxho2wZQ5bQhI-sze-t-wMs4TJfLrMReds-Gbm5pomEOPmNvLZfY9mNYwCKnQe99M217E";
-const WORKER_URL = "https://chat-push.abhishekbosegd.workers.dev/";
-// =======================================
 
 const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
@@ -165,14 +152,15 @@ const nicknameSaveBtn = document.getElementById("nickname-save-btn");
 // GIF Picker DOM Elements
 const gifBtn = document.getElementById("gif-btn");
 const gifPicker = document.getElementById("gif-picker");
+const gifTabTrending = document.getElementById("gif-tab-trending");
+const gifTabFavorites = document.getElementById("gif-tab-favorites");
+const gifFavCount = document.getElementById("gif-fav-count");
 const gifSearchInput = document.getElementById("gif-search-input");
 const gifSearchClear = document.getElementById("gif-search-clear");
 const gifCloseBtn = document.getElementById("gif-close-btn");
 const gifGridWrap = document.getElementById("gif-grid-wrap");
 const gifSectionLabel = document.getElementById("gif-section-label");
 const gifMasonry = document.getElementById("gif-masonry");
-const gifColLeft = document.getElementById("gif-col-left");
-const gifColRight = document.getElementById("gif-col-right");
 const gifStatus = document.getElementById("gif-status");
 
 // Search DOM Elements
@@ -191,9 +179,10 @@ const searchUserDropdown = document.getElementById("search-user-dropdown");
 const searchUserList = document.getElementById("search-user-list");
 const searchPagination = document.getElementById("search-pagination");
 
-// Snowflake Loading Overlay Gate (smooth compositor fade after chat paints & settles)
+// Snowflake Loading Overlay Gate (batches initial render once so the spin never stutters)
 const bootReady = { presence: false, avatars: false, nicknames: false, messages: false };
-const MIN_LOADER_MS = 320;
+const MIN_LOADER_MS = 340;
+let initialRenderComplete = false;
 let loaderDismissed = false;
 let loaderShownAt = performance.now();
 let loaderFallbackTimer = null;
@@ -207,7 +196,8 @@ function showAppLoader() {
   appLoader.classList.remove("instant-hide");
   appLoader.classList.add("active", "spinning");
   clearTimeout(loaderFallbackTimer);
-  loaderFallbackTimer = setTimeout(() => hideAppLoader(), 6000);
+  // Safety valve if network is offline or slow
+  loaderFallbackTimer = setTimeout(() => finishInitialBoot(), 4500);
 }
 
 function hideAppLoader(immediate = false) {
@@ -225,19 +215,21 @@ function hideAppLoader(immediate = false) {
   }
 
   const startFadeOut = () => {
-    // Arm transition while still at opacity: 1, then release on next paint after chat settles
     appLoader.classList.add("active", "spinning");
     document.documentElement.classList.remove("has-session");
 
+    // Let layout, scroll snap, and async image decodes settle before fading opacity
     requestAnimationFrame(() => {
       snapToBottom(false);
-      requestAnimationFrame(() => {
-        appLoader.classList.remove("active");
-        // Pause rotation only after the 500ms fade has fully finished
-        loaderSpinStopTimer = setTimeout(() => {
-          appLoader.classList.remove("spinning");
-        }, 540);
-      });
+      setTimeout(() => {
+        requestAnimationFrame(() => {
+          appLoader.classList.remove("active");
+          // Pause rotation only after the fade-out finishes
+          loaderSpinStopTimer = setTimeout(() => {
+            appLoader.classList.remove("spinning");
+          }, 560);
+        });
+      }, 90);
     });
   };
 
@@ -249,11 +241,19 @@ function hideAppLoader(immediate = false) {
   }
 }
 
+function finishInitialBoot() {
+  if (!initialRenderComplete) {
+    initialRenderComplete = true;
+    renderMessages({ forceBottom: true });
+  }
+  hideAppLoader();
+}
+
 function markBootPartReady(part) {
-  if (loaderDismissed || bootReady[part]) return;
+  if (bootReady[part]) return;
   bootReady[part] = true;
   if (bootReady.presence && bootReady.avatars && bootReady.nicknames && bootReady.messages) {
-    hideAppLoader();
+    finishInitialBoot();
   }
 }
 
@@ -409,6 +409,7 @@ async function startChat({ verifyPinInBackground = false } = {}) {
   setupNicknames();
   setupSearch();
   setupGifPicker();
+  setupGifFavorites();
 
   presence.start({
     roomPin,
@@ -418,7 +419,7 @@ async function startChat({ verifyPinInBackground = false } = {}) {
     onInitialUnreadCutoff: (ts) => {
       if (unreadBarDismissed) return;
       unreadCutoffTs = ts;
-      if (allMsgs.size > 0) renderMessages();
+      if (initialRenderComplete && allMsgs.size > 0) renderMessages();
     },
     onHiddenCutoff: () => {
       if (unreadCutoffTs === null && latestMsgTs > 0) {
@@ -444,7 +445,7 @@ async function startChat({ verifyPinInBackground = false } = {}) {
         typingBar.classList.add("hidden");
       }
 
-      updateSeenTag();
+      if (initialRenderComplete) updateSeenTag();
       markBootPartReady("presence");
     }
   });
@@ -487,7 +488,9 @@ async function performCleanLogout() {
 function setupAvatars() {
   onValue(ref(db, `chats/${roomPin}/avatars`), (snap) => {
     avatars = snap.val() || {};
-    renderMessages();
+    if (initialRenderComplete) {
+      renderMessages();
+    }
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions();
     }
@@ -533,7 +536,9 @@ function setupNicknames() {
       document.getElementById("context-label").textContent = `Replying to ${getDisplayName(replyingTo.sender)}`;
     }
 
-    renderMessages();
+    if (initialRenderComplete) {
+      renderMessages();
+    }
 
     if (!searchUserDropdown.classList.contains("hidden")) {
       renderSearchUserOptions();
@@ -724,7 +729,9 @@ function watchOlderDateFolder(dateKey) {
 
   onValue(ref(db, `chats/${roomPin}/messages/${dateKey}`), (snap) => {
     ingestDateBucket(dateKey, snap.val());
-    renderMessages();
+    if (initialRenderComplete) {
+      renderMessages();
+    }
   });
 }
 
@@ -778,29 +785,28 @@ function setupMessagesStream() {
       scrolledUpNewCount += addedPartnerCount;
     }
 
-    renderMessages({
-      forceBottom: !initialLoadDone || addedOwnMsg,
-      smoothScroll: initialLoadDone && addedIds.size > 0 && !addedOwnMsg,
-      addedIds
-    });
-    updateNewMsgsPill();
-
-    if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
-      runSearch();
-    }
-    initialLoadDone = true;
-
-    // If the latest 2 days don't fill the screen yet, pull older days behind the snowflake loader
     if (isFirstLiveSnap) {
-      if (
-        hasMoreHistory &&
-        !isLoadingHistory &&
-        messagesContainer.scrollHeight <= messagesContainer.clientHeight + 80
-      ) {
-        loadOlderMessages().finally(() => markBootPartReady("messages"));
+      initialLoadDone = true;
+      // If the latest 2 days have very few messages, fetch older days before the first single render
+      if (allMsgs.size < 18 && hasMoreHistory && !isLoadingHistory && oldestLoadedDateKey) {
+        loadOlderMessages({ skipRender: true }).finally(() => markBootPartReady("messages"));
       } else {
         markBootPartReady("messages");
       }
+      return;
+    }
+
+    if (initialRenderComplete) {
+      renderMessages({
+        forceBottom: addedOwnMsg,
+        smoothScroll: addedIds.size > 0 && !addedOwnMsg,
+        addedIds
+      });
+      updateNewMsgsPill();
+    }
+
+    if (searchScreen.classList.contains("open") && getSearchQueryText().trim() && !searchDebounceTimer) {
+      runSearch();
     }
   });
 
@@ -869,11 +875,11 @@ function setupMessagesStream() {
   });
 }
 
-async function loadOlderMessages() {
+async function loadOlderMessages({ skipRender = false } = {}) {
   if (!oldestLoadedDateKey) return;
 
   isLoadingHistory = true;
-  updateHistoryStatus(allMsgs.size);
+  if (!skipRender) updateHistoryStatus(allMsgs.size);
 
   const prevScrollHeight = messagesContainer.scrollHeight;
   const prevScrollTop = messagesContainer.scrollTop;
@@ -900,10 +906,12 @@ async function loadOlderMessages() {
     }
 
     isLoadingHistory = false;
-    renderMessages({ preserveScroll: true, prevScrollHeight, prevScrollTop });
+    if (!skipRender) {
+      renderMessages({ preserveScroll: true, prevScrollHeight, prevScrollTop });
+    }
   } catch (_) {
     isLoadingHistory = false;
-    updateHistoryStatus(allMsgs.size);
+    if (!skipRender) updateHistoryStatus(allMsgs.size);
   }
 }
 
@@ -1059,7 +1067,7 @@ function renderAvatarHtml(sender, interactive = true) {
   const titleAttr = isMe ? 'title="Tap to change profile picture"' : "";
 
   if (avatars[sender]) {
-    return `<img class="msg-avatar ${mineClass}" src="${avatars[sender]}" alt="${userInfo.name}" ${titleAttr} />`;
+    return `<img class="msg-avatar ${mineClass}" src="${avatars[sender]}" alt="${userInfo.name}" decoding="async" ${titleAttr} />`;
   }
   const initial = userInfo.name.charAt(0).toUpperCase();
   return `<div class="msg-avatar ${mineClass}" style="background:${userInfo.color}" ${titleAttr}>${initial}</div>`;
@@ -1068,7 +1076,7 @@ function renderAvatarHtml(sender, interactive = true) {
 function renderReplyAvatarHtml(sender) {
   const userInfo = USERS[sender] || { name: sender, color: "#5865f2" };
   if (avatars[sender]) {
-    return `<img class="reply-avatar" src="${avatars[sender]}" alt="${userInfo.name}" />`;
+    return `<img class="reply-avatar" src="${avatars[sender]}" alt="${userInfo.name}" decoding="async" />`;
   }
   const initial = userInfo.name.charAt(0).toUpperCase();
   return `<span class="reply-avatar" style="background:${userInfo.color}">${initial}</span>`;
@@ -1170,17 +1178,37 @@ function populateRowContent(row, msg, isGrouped) {
 
   if (msg.image) {
     const slot = row.querySelector(".msg-img-slot");
+    const isGif = isGifUrl(msg.image);
+
+    let imgEl;
     if (keepExistingImg) {
-      slot.replaceWith(existingImg);
+      imgEl = existingImg;
     } else {
-      const imgEl = document.createElement("img");
-      imgEl.className = isGifUrl(msg.image) ? "msg-img msg-gif" : "msg-img";
+      imgEl = document.createElement("img");
+      imgEl.className = isGif ? "msg-img msg-gif" : "msg-img";
       imgEl.src = msg.image;
-      imgEl.alt = isGifUrl(msg.image) ? "GIF" : "Attachment";
+      imgEl.alt = isGif ? "GIF" : "Attachment";
       imgEl.loading = "lazy";
+      imgEl.decoding = "async";
       imgEl.addEventListener("load", () => {
         if (isPinnedToBottom) snapToBottom(false);
       });
+    }
+
+    // Wrap GIFs so the top-right hover star can favorite/unfavorite directly from chat
+    if (isGif) {
+      const wrap = document.createElement("div");
+      wrap.className = "msg-gif-wrap";
+      wrap.appendChild(imgEl);
+      wrap.appendChild(
+        createGifFavButton({
+          url: msg.image,
+          preview: msg.image,
+          title: "GIF"
+        })
+      );
+      slot.replaceWith(wrap);
+    } else {
       slot.replaceWith(imgEl);
     }
   }
@@ -1298,7 +1326,7 @@ function createMessageRow(msgId) {
 
     if (
       (canKeepOnTouch || canKeepOnDesktop) &&
-      !e.target.closest("a, .msg-avatar.mine, .reply-context-row")
+      !e.target.closest("a, .msg-avatar.mine, .reply-context-row, .gif-fav-btn")
     ) {
       e.preventDefault();
     }
@@ -1318,6 +1346,21 @@ function createMessageRow(msgId) {
         msgInput.focus({ preventScroll: true });
       }
     };
+
+    // Toggle favorite on in-chat GIFs without opening the action bar
+    const favBtn = e.target.closest(".gif-fav-btn");
+    if (favBtn && currentMsg.image && isGifUrl(currentMsg.image)) {
+      e.stopPropagation();
+      const imgEl = favBtn.closest(".msg-gif-wrap")?.querySelector("img");
+      toggleFavoriteGif({
+        url: currentMsg.image,
+        preview: currentMsg.image,
+        title: "GIF",
+        w: imgEl?.naturalWidth || 200,
+        h: imgEl?.naturalHeight || 150
+      });
+      return;
+    }
 
     if (e.target.closest(".msg-avatar.mine")) {
       e.stopPropagation();
@@ -2381,18 +2424,201 @@ imageCancelBtn.addEventListener("click", () => {
   document.getElementById("image-preview-bar").classList.add("hidden", "uploading");
 });
 
-// KLIPY GIF Picker (Compact Discord-Style 2-Column Masonry Popover)
+// KLIPY GIF Picker (Desktop Popover + Mobile Bottom Slider + Synced Favorites)
+const STAR_ICON_SVG = `
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+  </svg>`;
+
+const favoriteGifs = new Map(); // favKey -> { url, preview, title, w, h, addedAt }
 let gifOpen = false;
+let gifActiveTab = "trending"; // "trending" | "favorites"
 let gifPage = 1;
 let gifHasNext = false;
 let gifLoading = false;
 let gifActiveQuery = "";
 let gifSearchTimer = null;
 let gifReqSeq = 0;
-let gifColHeights = [0, 0];
+let gifColEls = [];
+let gifColHeights = [];
+let gifLoadedOnce = false;
 
 function getGifEndpoint() {
   return `${WORKER_URL.replace(/\/+$/, "")}/gif`;
+}
+
+// Deterministic Firebase-safe key for deduplicating favorite GIFs by URL
+function hashGifKey(url) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < url.length; i++) {
+    const ch = url.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `g_${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}
+
+function createGifFavButton(item) {
+  const favKey = hashGifKey(item.url);
+  const isFav = favoriteGifs.has(favKey);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `gif-fav-btn${isFav ? " is-fav" : ""}`;
+  btn.dataset.favKey = favKey;
+  btn.title = isFav ? "Remove from Favorites" : "Add to Favorites";
+  btn.setAttribute("aria-label", btn.title);
+  btn.setAttribute("aria-pressed", String(isFav));
+  btn.innerHTML = STAR_ICON_SVG;
+  return btn;
+}
+
+function syncAllGifStarButtons() {
+  document.querySelectorAll(".gif-fav-btn[data-fav-key]").forEach((btn) => {
+    const isFav = favoriteGifs.has(btn.dataset.favKey);
+    btn.classList.toggle("is-fav", isFav);
+    const label = isFav ? "Remove from Favorites" : "Add to Favorites";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-pressed", String(isFav));
+  });
+
+  if (gifFavCount) {
+    const count = favoriteGifs.size;
+    gifFavCount.textContent = String(count);
+    gifFavCount.classList.toggle("hidden", count === 0);
+  }
+}
+
+function setupGifFavorites() {
+  onValue(ref(db, `chats/${roomPin}/gifFavorites/${me}`), (snap) => {
+    favoriteGifs.clear();
+    const val = snap.val();
+    if (val && typeof val === "object") {
+      for (const [key, item] of Object.entries(val)) {
+        if (item && typeof item.url === "string") {
+          favoriteGifs.set(key, item);
+        }
+      }
+    }
+    syncAllGifStarButtons();
+    if (gifOpen && gifActiveTab === "favorites" && !gifSearchInput.value.trim()) {
+      renderFavoriteGifsView();
+    }
+  });
+}
+
+async function toggleFavoriteGif(item) {
+  if (!item || !item.url || !roomPin || !me) return;
+  const favKey = hashGifKey(item.url);
+  const favRef = ref(db, `chats/${roomPin}/gifFavorites/${me}/${favKey}`);
+
+  if (favoriteGifs.has(favKey)) {
+    favoriteGifs.delete(favKey);
+    syncAllGifStarButtons();
+    if (gifOpen && gifActiveTab === "favorites" && !gifSearchInput.value.trim()) {
+      renderFavoriteGifsView();
+    }
+    await set(favRef, null).catch(() => {});
+  } else {
+    const record = {
+      url: item.url,
+      preview: item.preview || item.url,
+      title: String(item.title || "GIF").slice(0, 200),
+      w: Number(item.w) || 200,
+      h: Number(item.h) || 150,
+      addedAt: serverTimestamp()
+    };
+    favoriteGifs.set(favKey, { ...record, addedAt: presence.getServerNow() });
+    syncAllGifStarButtons();
+    await set(favRef, record).catch(() => {});
+  }
+}
+
+function resetGifMasonryColumns() {
+  const colCount = isHoverDevice() ? 3 : 2;
+  gifMasonry.innerHTML = "";
+  gifColEls = [];
+  gifColHeights = [];
+  for (let i = 0; i < colCount; i++) {
+    const col = document.createElement("div");
+    col.className = "gif-col";
+    gifMasonry.appendChild(col);
+    gifColEls.push(col);
+    gifColHeights.push(0);
+  }
+}
+
+function appendGifItemsToMasonry(items) {
+  if (gifColEls.length === 0) resetGifMasonryColumns();
+  const frags = gifColEls.map(() => document.createDocumentFragment());
+
+  for (const item of items) {
+    const rawW = Number(item.w) || 200;
+    const rawH = Number(item.h) || 150;
+    const ratioHOverW = Math.max(0.55, Math.min(1.45, rawH / rawW));
+
+    const tile = document.createElement("div");
+    tile.className = "gif-tile";
+    tile.role = "button";
+    tile.tabIndex = 0;
+    tile.dataset.gifUrl = item.url;
+    tile.dataset.gifPreview = item.preview || item.url;
+    tile.dataset.gifTitle = item.title || "GIF";
+    tile.dataset.gifW = String(rawW);
+    tile.dataset.gifH = String(rawH);
+    tile.title = item.title || "Send GIF";
+    tile.style.aspectRatio = `1 / ${ratioHOverW.toFixed(3)}`;
+
+    const img = document.createElement("img");
+    img.src = item.preview || item.url;
+    img.alt = item.title || "GIF";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+
+    tile.appendChild(img);
+    tile.appendChild(createGifFavButton(item));
+
+    // Place each tile into whichever masonry column is currently shortest
+    let shortestIdx = 0;
+    for (let i = 1; i < gifColHeights.length; i++) {
+      if (gifColHeights[i] < gifColHeights[shortestIdx]) shortestIdx = i;
+    }
+    frags[shortestIdx].appendChild(tile);
+    gifColHeights[shortestIdx] += ratioHOverW;
+  }
+
+  frags.forEach((frag, idx) => gifColEls[idx].appendChild(frag));
+}
+
+function setGifTabUI(tab) {
+  gifActiveTab = tab;
+  const isFavTab = tab === "favorites";
+  gifTabTrending.classList.toggle("active", !isFavTab);
+  gifTabTrending.setAttribute("aria-selected", String(!isFavTab));
+  gifTabFavorites.classList.toggle("active", isFavTab);
+  gifTabFavorites.setAttribute("aria-selected", String(isFavTab));
+}
+
+function renderFavoriteGifsView() {
+  gifReqSeq += 1;
+  gifLoading = false;
+  gifHasNext = false;
+  gifGridWrap.scrollTop = 0;
+  resetGifMasonryColumns();
+  gifSectionLabel.textContent = "FAVORITE GIFS";
+
+  const favList = Array.from(favoriteGifs.values()).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  if (favList.length === 0) {
+    gifStatus.textContent = "No favorite GIFs yet — tap the ★ on any GIF to save it here";
+    return;
+  }
+
+  appendGifItemsToMasonry(favList);
+  gifStatus.textContent = "";
 }
 
 function closeGifPicker() {
@@ -2402,25 +2628,38 @@ function closeGifPicker() {
   gifPicker.setAttribute("aria-hidden", "true");
   gifBtn.classList.remove("active");
   gifBtn.setAttribute("aria-expanded", "false");
+  gifSearchInput.blur();
 }
 
 function openGifPicker() {
   if (gifOpen || !gifPicker) return;
   gifOpen = true;
   setSelectedRow(null);
+
+  // On mobile, close the soft keyboard cleanly and do NOT auto-open it for search
+  if (!isHoverDevice()) {
+    msgInput.blur();
+  }
+
   gifPicker.classList.add("open");
   gifPicker.setAttribute("aria-hidden", "false");
   gifBtn.classList.add("active");
   gifBtn.setAttribute("aria-expanded", "true");
 
-  if (gifColLeft.children.length === 0 && gifColRight.children.length === 0) {
-    fetchKlipyGifs("", 1, true);
+  if (gifActiveTab === "favorites" && !gifSearchInput.value.trim()) {
+    renderFavoriteGifsView();
+  } else if (!gifLoadedOnce) {
+    fetchKlipyGifs(gifSearchInput.value.trim(), 1, true);
   }
-  setTimeout(() => gifSearchInput.focus(), 80);
+
+  // Only auto-focus search on desktop/Windows; mobile opens as a keyboard-free bottom slider
+  if (isHoverDevice()) {
+    setTimeout(() => gifSearchInput.focus(), 80);
+  }
 }
 
 async function fetchKlipyGifs(queryText, page = 1, reset = false) {
-  if (!WORKER_URL.startsWith("http")) {
+  if (typeof WORKER_URL !== "string" || !WORKER_URL.startsWith("http")) {
     gifStatus.textContent = "Worker URL not configured.";
     return;
   }
@@ -2430,9 +2669,7 @@ async function fetchKlipyGifs(queryText, page = 1, reset = false) {
   gifActiveQuery = queryText;
 
   if (reset) {
-    gifColLeft.innerHTML = "";
-    gifColRight.innerHTML = "";
-    gifColHeights = [0, 0];
+    resetGifMasonryColumns();
     gifGridWrap.scrollTop = 0;
     gifPage = 1;
     gifHasNext = false;
@@ -2443,7 +2680,7 @@ async function fetchKlipyGifs(queryText, page = 1, reset = false) {
   try {
     const params = new URLSearchParams({
       page: String(page),
-      per_page: "24",
+      per_page: isHoverDevice() ? "30" : "24",
       cid: `c4t_${me || "guest"}`
     });
     if (queryText) params.set("q", queryText);
@@ -2458,49 +2695,15 @@ async function fetchKlipyGifs(queryText, page = 1, reset = false) {
     const items = Array.isArray(data.items) ? data.items : [];
     gifPage = data.page || page;
     gifHasNext = Boolean(data.hasNext);
+    gifLoadedOnce = true;
 
     if (items.length === 0 && reset) {
       gifStatus.textContent = queryText ? "No GIFs found" : "Could not load trending GIFs";
       return;
     }
 
-    const leftFrag = document.createDocumentFragment();
-    const rightFrag = document.createDocumentFragment();
-
-    for (const item of items) {
-      const rawW = Number(item.w) || 200;
-      const rawH = Number(item.h) || 150;
-      // Preserve natural aspect ratio while clamping extreme tall/skinny shapes
-      const ratioHOverW = Math.max(0.55, Math.min(1.5, rawH / rawW));
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "gif-tile";
-      btn.dataset.gifUrl = item.url;
-      btn.title = item.title || "Send GIF";
-      btn.style.aspectRatio = `1 / ${ratioHOverW.toFixed(3)}`;
-
-      const img = document.createElement("img");
-      img.src = item.preview;
-      img.alt = item.title || "GIF";
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
-      btn.appendChild(img);
-
-      // Append to whichever masonry column is shorter so existing tiles never jump
-      if (gifColHeights[0] <= gifColHeights[1]) {
-        leftFrag.appendChild(btn);
-        gifColHeights[0] += ratioHOverW;
-      } else {
-        rightFrag.appendChild(btn);
-        gifColHeights[1] += ratioHOverW;
-      }
-    }
-
-    gifColLeft.appendChild(leftFrag);
-    gifColRight.appendChild(rightFrag);
-    const totalShown = gifColLeft.children.length + gifColRight.children.length;
+    appendGifItemsToMasonry(items);
+    const totalShown = gifColEls.reduce((sum, col) => sum + col.children.length, 0);
     gifStatus.textContent = gifHasNext ? "" : (totalShown > 0 ? "End of results" : "");
   } catch (_) {
     if (seq === gifReqSeq) {
@@ -2539,7 +2742,7 @@ async function sendGifMessage(gifUrl) {
   }
   const partnerToken = presence.getPartnerToken();
 
-  if (partnerToken && !isPartnerOnline && WORKER_URL.startsWith("http")) {
+  if (partnerToken && !isPartnerOnline && typeof WORKER_URL === "string" && WORKER_URL.startsWith("http")) {
     fetch(WORKER_URL, {
       method: "POST",
       keepalive: true,
@@ -2566,10 +2769,35 @@ function setupGifPicker() {
 
   gifCloseBtn.addEventListener("click", closeGifPicker);
 
+  gifTabTrending.addEventListener("click", () => {
+    setGifTabUI("trending");
+    clearTimeout(gifSearchTimer);
+    fetchKlipyGifs(gifSearchInput.value.trim(), 1, true);
+  });
+
+  gifTabFavorites.addEventListener("click", () => {
+    setGifTabUI("favorites");
+    clearTimeout(gifSearchTimer);
+    gifSearchInput.value = "";
+    gifSearchClear.classList.add("hidden");
+    renderFavoriteGifsView();
+  });
+
   gifSearchInput.addEventListener("input", () => {
     const q = gifSearchInput.value.trim();
     gifSearchClear.classList.toggle("hidden", !gifSearchInput.value);
     clearTimeout(gifSearchTimer);
+
+    // Typing a query searches KLIPY; clearing it returns to whichever tab is active
+    if (!q && gifActiveTab === "favorites") {
+      renderFavoriteGifsView();
+      return;
+    }
+
+    if (q && gifActiveTab === "favorites") {
+      setGifTabUI("trending");
+    }
+
     gifSearchTimer = setTimeout(() => {
       fetchKlipyGifs(q, 1, true);
     }, 380);
@@ -2579,26 +2807,59 @@ function setupGifPicker() {
     gifSearchInput.value = "";
     gifSearchClear.classList.add("hidden");
     clearTimeout(gifSearchTimer);
-    fetchKlipyGifs("", 1, true);
-    gifSearchInput.focus();
+    if (gifActiveTab === "favorites") {
+      renderFavoriteGifsView();
+    } else {
+      fetchKlipyGifs("", 1, true);
+    }
+    if (isHoverDevice()) gifSearchInput.focus();
   });
 
   gifMasonry.addEventListener("click", (e) => {
     const tile = e.target.closest(".gif-tile");
     if (!tile || !tile.dataset.gifUrl) return;
+
+    // Clicking the top-right star toggles favorite without sending the GIF
+    if (e.target.closest(".gif-fav-btn")) {
+      e.stopPropagation();
+      toggleFavoriteGif({
+        url: tile.dataset.gifUrl,
+        preview: tile.dataset.gifPreview,
+        title: tile.dataset.gifTitle,
+        w: Number(tile.dataset.gifW) || 200,
+        h: Number(tile.dataset.gifH) || 150
+      });
+      return;
+    }
+
     sendGifMessage(tile.dataset.gifUrl);
   });
 
-  // Auto-load next page near the bottom of the GIF drawer
+  gifMasonry.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const tile = e.target.closest(".gif-tile");
+    if (!tile || e.target.closest(".gif-fav-btn") || !tile.dataset.gifUrl) return;
+    e.preventDefault();
+    sendGifMessage(tile.dataset.gifUrl);
+  });
+
+  // Auto-load next page near the bottom when browsing KLIPY
   gifGridWrap.addEventListener("scroll", () => {
-    if (gifLoading || !gifHasNext) return;
-    const nearEnd = gifGridWrap.scrollHeight - gifGridWrap.scrollTop - gifGridWrap.clientHeight < 140;
+    if (gifActiveTab === "favorites" || gifLoading || !gifHasNext) return;
+    const nearEnd = gifGridWrap.scrollHeight - gifGridWrap.scrollTop - gifGridWrap.clientHeight < 160;
     if (nearEnd) {
       fetchKlipyGifs(gifActiveQuery, gifPage + 1, false);
     }
   });
 
-  // Close drawer on outside tap or Escape
+  // On mobile, tapping the message input closes the bottom GIF slider so the keyboard replaces it cleanly
+  msgInput.addEventListener("focus", () => {
+    if (gifOpen && !isHoverDevice()) {
+      closeGifPicker();
+    }
+  });
+
+  // Close picker on outside tap or Escape
   document.addEventListener("pointerdown", (e) => {
     if (gifOpen && !e.target.closest("#gif-picker") && !e.target.closest("#gif-btn")) {
       closeGifPicker();
@@ -2741,7 +3002,7 @@ async function sendMessage() {
     console.warn("[push] skipped: partnerToken is empty");
   } else if (isPartnerOnline) {
     console.log("[push] skipped: partner is online");
-  } else if (WORKER_URL.startsWith("http")) {
+  } else if (typeof WORKER_URL === "string" && WORKER_URL.startsWith("http")) {
     fetch(WORKER_URL, {
       method: "POST",
       keepalive: true,
