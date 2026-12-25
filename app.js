@@ -169,7 +169,10 @@ const gifSearchInput = document.getElementById("gif-search-input");
 const gifSearchClear = document.getElementById("gif-search-clear");
 const gifCloseBtn = document.getElementById("gif-close-btn");
 const gifGridWrap = document.getElementById("gif-grid-wrap");
-const gifGrid = document.getElementById("gif-grid");
+const gifSectionLabel = document.getElementById("gif-section-label");
+const gifMasonry = document.getElementById("gif-masonry");
+const gifColLeft = document.getElementById("gif-col-left");
+const gifColRight = document.getElementById("gif-col-right");
 const gifStatus = document.getElementById("gif-status");
 
 // Search DOM Elements
@@ -188,18 +191,22 @@ const searchUserDropdown = document.getElementById("search-user-dropdown");
 const searchUserList = document.getElementById("search-user-list");
 const searchPagination = document.getElementById("search-pagination");
 
-// Snowflake Loading Overlay Gate (waits for presence, avatars, nicknames & initial messages)
+// Snowflake Loading Overlay Gate (smooth compositor fade after chat paints & settles)
 const bootReady = { presence: false, avatars: false, nicknames: false, messages: false };
+const MIN_LOADER_MS = 320;
 let loaderDismissed = false;
+let loaderShownAt = performance.now();
 let loaderFallbackTimer = null;
+let loaderSpinStopTimer = null;
 
 function showAppLoader() {
   if (!appLoader) return;
   loaderDismissed = false;
-  appLoader.classList.remove("fading");
-  appLoader.classList.add("active");
+  loaderShownAt = performance.now();
+  clearTimeout(loaderSpinStopTimer);
+  appLoader.classList.remove("instant-hide");
+  appLoader.classList.add("active", "spinning");
   clearTimeout(loaderFallbackTimer);
-  // Safety valve so an offline or slow network never traps the loader forever
   loaderFallbackTimer = setTimeout(() => hideAppLoader(), 6000);
 }
 
@@ -207,28 +214,46 @@ function hideAppLoader(immediate = false) {
   if (!appLoader || loaderDismissed) return;
   loaderDismissed = true;
   clearTimeout(loaderFallbackTimer);
-  document.documentElement.classList.remove("has-session");
+  clearTimeout(loaderSpinStopTimer);
 
   if (immediate) {
-    appLoader.classList.remove("active", "fading");
+    appLoader.classList.add("instant-hide");
+    document.documentElement.classList.remove("has-session");
+    appLoader.classList.remove("active", "spinning");
+    requestAnimationFrame(() => appLoader.classList.remove("instant-hide"));
     return;
   }
 
-  appLoader.classList.remove("active");
-  appLoader.classList.add("fading");
-  setTimeout(() => {
-    appLoader.classList.remove("fading");
-  }, 440);
+  const startFadeOut = () => {
+    // Arm transition while still at opacity: 1, then release on next paint after chat settles
+    appLoader.classList.add("active", "spinning");
+    document.documentElement.classList.remove("has-session");
+
+    requestAnimationFrame(() => {
+      snapToBottom(false);
+      requestAnimationFrame(() => {
+        appLoader.classList.remove("active");
+        // Pause rotation only after the 500ms fade has fully finished
+        loaderSpinStopTimer = setTimeout(() => {
+          appLoader.classList.remove("spinning");
+        }, 540);
+      });
+    });
+  };
+
+  const remainingMs = Math.max(0, MIN_LOADER_MS - (performance.now() - loaderShownAt));
+  if (remainingMs > 0) {
+    setTimeout(startFadeOut, remainingMs);
+  } else {
+    startFadeOut();
+  }
 }
 
 function markBootPartReady(part) {
   if (loaderDismissed || bootReady[part]) return;
   bootReady[part] = true;
   if (bootReady.presence && bootReady.avatars && bootReady.nicknames && bootReady.messages) {
-    requestAnimationFrame(() => {
-      snapToBottom(false);
-      hideAppLoader();
-    });
+    hideAppLoader();
   }
 }
 
@@ -2356,7 +2381,7 @@ imageCancelBtn.addEventListener("click", () => {
   document.getElementById("image-preview-bar").classList.add("hidden", "uploading");
 });
 
-// KLIPY GIF Picker (GIFs only via Cloudflare Worker)
+// KLIPY GIF Picker (Compact Discord-Style 2-Column Masonry Popover)
 let gifOpen = false;
 let gifPage = 1;
 let gifHasNext = false;
@@ -2364,6 +2389,7 @@ let gifLoading = false;
 let gifActiveQuery = "";
 let gifSearchTimer = null;
 let gifReqSeq = 0;
+let gifColHeights = [0, 0];
 
 function getGifEndpoint() {
   return `${WORKER_URL.replace(/\/+$/, "")}/gif`;
@@ -2372,7 +2398,7 @@ function getGifEndpoint() {
 function closeGifPicker() {
   if (!gifOpen || !gifPicker) return;
   gifOpen = false;
-  gifPicker.classList.add("hidden");
+  gifPicker.classList.remove("open");
   gifPicker.setAttribute("aria-hidden", "true");
   gifBtn.classList.remove("active");
   gifBtn.setAttribute("aria-expanded", "false");
@@ -2382,15 +2408,15 @@ function openGifPicker() {
   if (gifOpen || !gifPicker) return;
   gifOpen = true;
   setSelectedRow(null);
-  gifPicker.classList.remove("hidden");
+  gifPicker.classList.add("open");
   gifPicker.setAttribute("aria-hidden", "false");
   gifBtn.classList.add("active");
   gifBtn.setAttribute("aria-expanded", "true");
 
-  if (gifGrid.children.length === 0) {
+  if (gifColLeft.children.length === 0 && gifColRight.children.length === 0) {
     fetchKlipyGifs("", 1, true);
   }
-  setTimeout(() => gifSearchInput.focus(), 60);
+  setTimeout(() => gifSearchInput.focus(), 80);
 }
 
 async function fetchKlipyGifs(queryText, page = 1, reset = false) {
@@ -2404,10 +2430,13 @@ async function fetchKlipyGifs(queryText, page = 1, reset = false) {
   gifActiveQuery = queryText;
 
   if (reset) {
-    gifGrid.innerHTML = "";
+    gifColLeft.innerHTML = "";
+    gifColRight.innerHTML = "";
+    gifColHeights = [0, 0];
     gifGridWrap.scrollTop = 0;
     gifPage = 1;
     gifHasNext = false;
+    gifSectionLabel.textContent = queryText ? `RESULTS FOR "${queryText.toUpperCase()}"` : "TRENDING GIFS";
   }
   gifStatus.textContent = reset ? "Loading GIFs..." : "Loading more...";
 
@@ -2435,25 +2464,44 @@ async function fetchKlipyGifs(queryText, page = 1, reset = false) {
       return;
     }
 
-    const frag = document.createDocumentFragment();
+    const leftFrag = document.createDocumentFragment();
+    const rightFrag = document.createDocumentFragment();
+
     for (const item of items) {
+      const rawW = Number(item.w) || 200;
+      const rawH = Number(item.h) || 150;
+      // Preserve natural aspect ratio while clamping extreme tall/skinny shapes
+      const ratioHOverW = Math.max(0.55, Math.min(1.5, rawH / rawW));
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "gif-tile";
       btn.dataset.gifUrl = item.url;
       btn.title = item.title || "Send GIF";
+      btn.style.aspectRatio = `1 / ${ratioHOverW.toFixed(3)}`;
 
       const img = document.createElement("img");
       img.src = item.preview;
       img.alt = item.title || "GIF";
       img.loading = "lazy";
       img.decoding = "async";
+      img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
       btn.appendChild(img);
-      frag.appendChild(btn);
+
+      // Append to whichever masonry column is shorter so existing tiles never jump
+      if (gifColHeights[0] <= gifColHeights[1]) {
+        leftFrag.appendChild(btn);
+        gifColHeights[0] += ratioHOverW;
+      } else {
+        rightFrag.appendChild(btn);
+        gifColHeights[1] += ratioHOverW;
+      }
     }
 
-    gifGrid.appendChild(frag);
-    gifStatus.textContent = gifHasNext ? "" : (gifGrid.children.length > 0 ? "End of results" : "");
+    gifColLeft.appendChild(leftFrag);
+    gifColRight.appendChild(rightFrag);
+    const totalShown = gifColLeft.children.length + gifColRight.children.length;
+    gifStatus.textContent = gifHasNext ? "" : (totalShown > 0 ? "End of results" : "");
   } catch (_) {
     if (seq === gifReqSeq) {
       gifStatus.textContent = "Could not reach KLIPY right now.";
@@ -2485,7 +2533,6 @@ async function sendGifMessage(gifUrl) {
   clearContext();
   await set(newMsgRef, payload);
 
-  // Check both local state and live RTDB using the staleness-aware presence manager
   let isPartnerOnline = presence.isPartnerActuallyOnline();
   if (!isPartnerOnline) {
     isPartnerOnline = await presence.fetchPartnerOnlineLive();
@@ -2536,7 +2583,7 @@ function setupGifPicker() {
     gifSearchInput.focus();
   });
 
-  gifGrid.addEventListener("click", (e) => {
+  gifMasonry.addEventListener("click", (e) => {
     const tile = e.target.closest(".gif-tile");
     if (!tile || !tile.dataset.gifUrl) return;
     sendGifMessage(tile.dataset.gifUrl);
