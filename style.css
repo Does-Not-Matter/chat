@@ -1123,6 +1123,7 @@ html.has-session #chain-canvas {
 
 /* COMPOSER */
 .composer-wrap {
+  position: relative;
   padding: 4px 12px 12px;
   flex-shrink: 0;
 }
@@ -1965,41 +1966,86 @@ mark.search-hl {
   cursor: crosshair;
 }
 
-/* REVOLVING SNOWFLAKE LOADING SCREEN */
+/* REVOLVING SNOWFLAKE LOADING SCREEN (PURE COMPOSITOR FADE) */
 .app-loader {
   position: fixed;
   inset: 0;
   z-index: 100;
   background: #000000;
-  display: none;
+  display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+  transition:
+    opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0.5s;
 }
 
-/* Show immediately on frame 0 when a saved session is auto-loading */
-html.has-session .app-loader,
-.app-loader.active {
-  display: flex;
+/* Visible immediately on frame 0 for returning sessions (no flash) */
+html.has-session .app-loader {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition: none;
 }
 
-.app-loader.fading {
+.app-loader.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 0.24s ease-out,
+    visibility 0s linear 0s;
+}
+
+.app-loader.instant-hide {
+  transition: none !important;
+}
+
+.loader-snowflake-wrap {
+  position: relative;
+  width: 122px;
+  height: 122px;
   display: flex;
-  opacity: 0;
+  align-items: center;
+  justify-content: center;
+  transform: scale(0.92);
+  will-change: transform;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Soft radial glow on its own layer (avoids per-frame SVG drop-shadow lag) */
+.loader-snowflake-wrap::before {
+  content: "";
+  position: absolute;
+  inset: -26px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 68%);
   pointer-events: none;
+}
+
+html.has-session .loader-snowflake-wrap,
+.app-loader.active .loader-snowflake-wrap {
+  transform: scale(1);
 }
 
 .loader-snowflake {
-  width: 122px;
-  height: 122px;
+  width: 100%;
+  height: 100%;
   color: #ffffff;
-  filter: drop-shadow(0 0 18px rgba(255, 255, 255, 0.32));
   animation: snowflakeRevolve 7.5s linear infinite;
+  animation-play-state: paused;
   will-change: transform;
+}
+
+/* Keep spinning smoothly while active and throughout the fade-out */
+html.has-session .loader-snowflake,
+.app-loader.active .loader-snowflake,
+.app-loader.spinning .loader-snowflake {
+  animation-play-state: running;
 }
 
 .loader-sf-strokes {
@@ -2014,17 +2060,17 @@ html.has-session .app-loader,
   to { transform: rotate(360deg); }
 }
 
-/* COMPOSER GIF BUTTON & KLIPY GIF PICKER TRAY */
+/* COMPOSER GIF BUTTON & COMPACT DISCORD-STYLE GIF POPOVER */
 .gif-trigger-btn {
   height: 30px;
-  padding: 0 8px;
+  padding: 0 7px;
   margin-bottom: 2px;
-  border-radius: 8px;
+  border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.6px;
   display: inline-flex;
@@ -2052,29 +2098,47 @@ html.has-session .app-loader,
 }
 
 .gif-picker {
-  margin: 0 12px 6px;
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 4px);
+  z-index: 35;
+  width: min(344px, calc(100vw - 24px));
+  height: min(368px, 48dvh);
+  max-height: calc(100dvh - 135px);
   background: var(--bg-secondary);
-  border: 1px solid var(--border-glow);
-  border-radius: 14px;
-  box-shadow: 0 -6px 26px rgba(0, 0, 0, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
   display: flex;
   flex-direction: column;
-  height: min(320px, 44dvh);
   overflow: hidden;
-  flex-shrink: 0;
-  animation: gifDrawerIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(8px) scale(0.96);
+  transform-origin: bottom right;
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0.18s;
 }
 
-@keyframes gifDrawerIn {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+.gif-picker.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0s;
 }
 
 .gif-picker-header {
-  padding: 8px 10px;
+  padding: 9px 10px 8px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   border-bottom: 1px solid #232428;
   flex-shrink: 0;
 }
@@ -2082,15 +2146,15 @@ html.has-session .app-loader,
 .gif-search-box {
   flex: 1;
   min-width: 0;
-  height: 34px;
-  padding: 0 9px;
-  border-radius: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
   background: var(--bg-tertiary);
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   transition: border-color 0.15s ease;
 }
 
@@ -2105,7 +2169,7 @@ html.has-session .app-loader,
   border: none;
   color: var(--text-header);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   outline: none;
 }
 
@@ -2114,15 +2178,32 @@ html.has-session .app-loader,
 }
 
 .gif-close-btn {
-  padding: 5px 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
   font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.13s ease, color 0.13s ease;
+}
+
+.gif-close-btn:hover,
+.gif-close-btn:active {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-header);
 }
 
 .gif-grid-wrap {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 8px;
+  padding: 6px 8px 8px;
   scrollbar-width: thin;
   scrollbar-color: #1e1f22 #2b2d31;
 }
@@ -2136,27 +2217,51 @@ html.has-session .app-loader,
   border-radius: 999px;
 }
 
-.gif-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
+.gif-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.65px;
+  color: var(--text-muted);
+  padding: 2px 2px 6px;
+  user-select: none;
+}
+
+/* Discord-style 2-column compact masonry */
+.gif-masonry {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.gif-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .gif-tile {
   position: relative;
+  width: 100%;
   border: none;
   padding: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   overflow: hidden;
   background: var(--bg-tertiary);
-  aspect-ratio: 4 / 3;
   cursor: pointer;
   display: block;
-  transition: transform 0.12s ease, opacity 0.15s ease;
+  transition: transform 0.12s ease, box-shadow 0.14s ease;
+}
+
+.gif-tile:hover,
+.gif-tile:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-solid);
+  outline: none;
 }
 
 .gif-tile:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 .gif-tile img {
@@ -2164,20 +2269,26 @@ html.has-session .app-loader,
   height: 100%;
   object-fit: cover;
   display: block;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.gif-tile img.loaded {
+  opacity: 1;
 }
 
 .gif-status {
   text-align: center;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
-  padding: 14px 8px;
+  padding: 12px 6px;
 }
 
 .gif-picker-footer {
   flex-shrink: 0;
-  padding: 5px 10px;
+  padding: 4px 10px;
   border-top: 1px solid #232428;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.4px;
   color: var(--text-muted);
@@ -2186,9 +2297,9 @@ html.has-session .app-loader,
 }
 
 .msg-gif {
-  max-width: 240px;
-  max-height: 240px;
-  border-radius: 10px;
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 8px;
   margin-top: 6px;
   display: block;
 }
