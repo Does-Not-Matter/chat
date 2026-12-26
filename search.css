@@ -485,3 +485,46 @@ mark.search-hl {
   font-size: 13px;
   padding: 0 4px;
 }
+
+/* WINDOWS / DESKTOP: DOCKED RIGHT-SIDE SEARCH PANEL WITH DIVIDER */
+@media (hover: hover) and (pointer: fine) and (min-width: 769px) {
+  :root {
+    --search-panel-w: clamp(340px, 30vw, 420px);
+  }
+
+  #app-screen {
+    transition: padding-right 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  #app-screen.search-open {
+    padding-right: var(--search-panel-w);
+  }
+
+  /* Match topbar heights so the bottom border aligns seamlessly across the vertical divider */
+  #app-screen > .topbar,
+  .search-topbar {
+    min-height: 59px;
+  }
+
+  .search-trigger-btn.active {
+    color: var(--text-header);
+    background: rgba(88, 101, 242, 0.22);
+  }
+
+  .search-screen {
+    left: auto;
+    width: var(--search-panel-w);
+    border-left: 1px solid #232428;
+    box-shadow: -1px 0 0 rgba(255, 255, 255, 0.04), -8px 0 24px rgba(0, 0, 0, 0.22);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.24s;
+  }
+
+  /* Flip back chevron to point right (collapse panel) and avoid duplicate brand title */
+  .search-topbar #close-search-btn svg {
+    transform: rotate(180deg);
+  }
+
+  .search-topbar .mini-brand {
+    display: none;
+  }
+}
