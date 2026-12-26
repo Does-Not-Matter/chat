@@ -1641,7 +1641,10 @@ function clearContext() {
   document.getElementById("context-preview").classList.add("hidden");
 }
 document.getElementById("context-cancel").addEventListener("click", () => {
-  if (editingMsgId) msgInput.value = "";
+  if (editingMsgId) {
+    msgInput.value = "";
+    autoResizeInput();
+  }
   clearContext();
 });
 
@@ -1668,6 +1671,7 @@ function processImageFile(file) {
       canvas.height = height;
       canvas.getContext("2d").drawImage(img, 0, 0, width, height);
       pendingImageBase64 = canvas.toDataURL("image/jpeg", 0.72);
+      updateSendBtnState();
       document.getElementById("image-preview-thumb").src = pendingImageBase64;
       imagePreviewStatus.textContent = "Image ready to send";
       document.getElementById("image-preview-bar").classList.remove("hidden", "uploading");
@@ -1760,6 +1764,7 @@ appScreen.addEventListener("drop", (e) => {
 imageCancelBtn.addEventListener("click", () => {
   if (isSendingImage) return;
   pendingImageBase64 = null;
+  updateSendBtnState();
   document.getElementById("image-preview-bar").classList.add("hidden", "uploading");
 });
 
@@ -2204,11 +2209,19 @@ function setupGifPicker() {
 }
 
 // Sending & Typing State
+function updateSendBtnState() {
+  const hasContent = Boolean(msgInput.value.trim() || pendingImageBase64);
+  sendBtn.classList.toggle("is-empty", !hasContent);
+}
+
 function autoResizeInput() {
   msgInput.style.height = "auto";
   msgInput.style.height = Math.min(msgInput.scrollHeight, 110) + "px";
+  updateSendBtnState();
   if (isPinnedToBottom) snapToBottom(false);
 }
+
+updateSendBtnState();
 
 msgInput.addEventListener("input", () => {
   autoResizeInput();
@@ -2305,6 +2318,7 @@ async function sendMessage() {
       msgInput.value = "";
       autoResizeInput();
       pendingImageBase64 = null;
+      updateSendBtnState();
       document.getElementById("image-preview-bar").classList.add("hidden", "uploading");
       clearContext();
     } catch (_) {
