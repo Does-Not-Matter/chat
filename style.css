@@ -721,7 +721,21 @@ body {
   position: relative;
   background: var(--accent-solid);
   color: #fff;
-  font-size: 14px;
+  transition: transform 0.12s ease, background 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+
+.send-btn .send-icon {
+  display: block;
+}
+
+.send-btn.is-empty:not(.sending) {
+  background: #4e5263;
+  color: rgba(255, 255, 255, 0.48);
+  cursor: default;
+}
+
+.send-btn.is-empty:not(.sending):active {
+  transform: none;
 }
 
 .attach-btn:active, .send-btn:active { transform: scale(0.92); }
