@@ -729,8 +729,8 @@ body {
 }
 
 .send-btn.is-empty:not(.sending) {
-  background: #4e5263;
-  color: rgba(255, 255, 255, 0.48);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
   cursor: default;
 }
 
