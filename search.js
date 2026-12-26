@@ -26,6 +26,9 @@ export function createSearchController({
 }) {
   // Search DOM Elements
   const searchScreen = document.getElementById("search-screen");
+  const appScreen = document.getElementById("app-screen");
+  const isDesktopSplit = () =>
+    window.matchMedia("(hover: hover) and (pointer: fine) and (min-width: 769px)").matches;
   const openSearchBtn = document.getElementById("open-search-btn");
   const closeSearchBtn = document.getElementById("close-search-btn");
   const searchInputBox = document.getElementById("search-input-box");
@@ -349,6 +352,20 @@ export function createSearchController({
     searchResults.innerHTML = `<div class="search-empty">${emptyPrompt}</div>`;
   }
 
+  function openSearch() {
+    if (typeof onBeforeOpen === "function") onBeforeOpen();
+    searchScreen.classList.add("open");
+    searchScreen.setAttribute("aria-hidden", "false");
+    appScreen.classList.add("search-open");
+    openSearchBtn.classList.add("active");
+    openSearchBtn.setAttribute("aria-expanded", "true");
+    setTimeout(() => searchInput.focus(), 200);
+
+    if (!searchIndexFetched && !isFetchingSearch) {
+      loadFullSearchCorpus();
+    }
+  }
+
   function closeSearch() {
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = null;
@@ -356,6 +373,9 @@ export function createSearchController({
     closeSearchDropdowns();
     searchScreen.classList.remove("open");
     searchScreen.setAttribute("aria-hidden", "true");
+    appScreen.classList.remove("search-open");
+    openSearchBtn.classList.remove("active");
+    openSearchBtn.setAttribute("aria-expanded", "false");
     searchInput.blur();
   }
 
@@ -630,7 +650,10 @@ export function createSearchController({
           }).catch(() => {});
         }
 
-        closeSearch();
+        // Keep the desktop side panel open while jumping through matches; close on mobile
+        if (!isDesktopSplit()) {
+          closeSearch();
+        }
         if (!getRowNode(msg.id) && msg._dateKey) {
           await ensureDateBucketLoaded(msg._dateKey);
         }
@@ -695,19 +718,17 @@ export function createSearchController({
     initialized = true;
 
     openSearchBtn.addEventListener("click", () => {
-      if (typeof onBeforeOpen === "function") onBeforeOpen();
-      searchScreen.classList.add("open");
-      searchScreen.setAttribute("aria-hidden", "false");
-      setTimeout(() => searchInput.focus(), 200);
-
-      if (!searchIndexFetched && !isFetchingSearch) {
-        loadFullSearchCorpus();
+      if (searchScreen.classList.contains("open")) {
+        closeSearch();
+      } else {
+        openSearch();
       }
     });
 
     closeSearchBtn.addEventListener("click", closeSearch);
 
     document.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape" && searchScreen.classList.contains("open")) {
         const anyDropdownOpen =
           !searchFilterMenu.classList.contains("hidden") ||
@@ -898,6 +919,7 @@ export function createSearchController({
     init,
     close: closeSearch,
     isOpen: () => searchScreen.classList.contains("open"),
+    isFullScreenOpen: () => searchScreen.classList.contains("open") && !isDesktopSplit(),
     upsertMessage: (id, record) => searchCorpus.set(id, record),
     deleteMessage: (id) => searchCorpus.delete(id),
     getCachedMessage: (id) => searchCorpus.get(id),
