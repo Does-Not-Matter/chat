@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=Noto+Sans:wght@300..700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=65" />
+  <link rel="stylesheet" href="./style.css?v=66" />
   <link rel="stylesheet" href="./login-fx.css?v=1" />
   <link rel="stylesheet" href="./search.css?v=1" />
   <link rel="stylesheet" href="./gif-picker.css?v=1" />
@@ -253,8 +253,10 @@
         <button type="button" id="img-btn" class="attach-btn" title="Send Image">+</button>
         <textarea id="msg-input" rows="1" placeholder="Message..."></textarea>
         <button type="button" id="gif-btn" class="gif-trigger-btn" title="Send a GIF" aria-label="Open GIF picker" aria-expanded="false">GIF</button>
-        <button type="button" id="send-btn" class="send-btn" aria-label="Send message">
-          <span class="send-icon">➤</span>
+        <button type="button" id="send-btn" class="send-btn is-empty" aria-label="Send message">
+          <svg class="send-icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M5.5 4L21.5 12L5.5 20L9 12L5.5 4Z" />
+          </svg>
           <svg class="send-spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle class="send-spinner-arc" cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></circle>
           </svg>
@@ -428,6 +430,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=65"></script>
+  <script type="module" src="./app.js?v=66"></script>
 </body>
 </html>
