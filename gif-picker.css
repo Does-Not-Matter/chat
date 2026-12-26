@@ -1,14 +1,13 @@
-/* COMPOSER GIF BUTTON */
+/* COMPOSER GIF BUTTON (matches attach & empty send button colors/height without circle) */
 .gif-trigger-btn {
-  height: 30px;
-  padding: 0 7px;
-  margin-bottom: 2px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: none;
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.6px;
   display: inline-flex;
@@ -16,22 +15,15 @@
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
-}
-
-.gif-trigger-btn:hover,
-.gif-trigger-btn:active {
-  background: rgba(255, 255, 255, 0.15);
-  color: #ffffff;
+  transition: transform 0.12s ease, background 0.16s ease, color 0.16s ease;
 }
 
 .gif-trigger-btn:active {
-  transform: scale(0.94);
+  transform: scale(0.92);
 }
 
 .gif-trigger-btn.active {
   background: var(--accent-solid);
-  border-color: var(--accent-solid);
   color: #ffffff;
 }
 
