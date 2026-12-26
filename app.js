@@ -8,7 +8,7 @@ import { firebaseConfig, VAPID_KEY, WORKER_URL } from "./config.js";
 import { createLoginFx } from "./login-fx.js?v=2";
 import { createPresenceManager } from "./presence.js?v=2";
 import { initLogoutIce } from "./logout-ice.js?v=2";
-import { createSearchController } from "./search.js?v=1";
+import { createSearchController } from "./search.js?v=2";
 
 const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
@@ -1633,6 +1633,8 @@ function triggerEdit(msg) {
   msgInput.value = msg.text;
   autoResizeInput();
   msgInput.focus();
+  const endPos = msgInput.value.length;
+  try { msgInput.setSelectionRange(endPos, endPos); } catch (_) {}
 }
 
 function clearContext() {
@@ -2230,11 +2232,57 @@ msgInput.addEventListener("input", () => {
   typingTimeout = setTimeout(() => presence.setTyping(false), 2200);
 });
 
+function tryEditLatestOwnMessage() {
+  if (editingMsgId || pendingImageBase64 || msgInput.value.length > 0) return false;
+  const sorted = getSortedMessages();
+  const lastMsg = sorted[sorted.length - 1];
+  // Only open for edit if the very latest message in chat was sent by this user and has text
+  if (!lastMsg || lastMsg.sender !== me || !lastMsg.text) return false;
+  triggerEdit(lastMsg);
+  return true;
+}
+
 sendBtn.addEventListener("click", sendMessage);
 msgInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 768) {
     e.preventDefault();
     sendMessage();
+    return;
+  }
+
+  if (e.key === "ArrowUp" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    if (tryEditLatestOwnMessage()) {
+      e.preventDefault();
+    }
+    return;
+  }
+
+  if (e.key === "Escape" && (editingMsgId || replyingTo)) {
+    e.preventDefault();
+    if (editingMsgId) {
+      msgInput.value = "";
+      autoResizeInput();
+    }
+    clearContext();
+  }
+});
+
+// Also catch ArrowUp right after clicking the Send button with the mouse
+document.addEventListener("keydown", (e) => {
+  if (
+    e.key !== "ArrowUp" ||
+    e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+    appScreen.classList.contains("hidden") ||
+    !nicknameModal.classList.contains("hidden") ||
+    gifOpen ||
+    search.isFullScreenOpen()
+  ) {
+    return;
+  }
+  const active = document.activeElement;
+  if (active !== document.body && active !== sendBtn) return;
+  if (tryEditLatestOwnMessage()) {
+    e.preventDefault();
   }
 });
 
