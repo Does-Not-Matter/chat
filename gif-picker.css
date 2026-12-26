@@ -71,7 +71,7 @@
     bottom: calc(100% + 6px);
     z-index: 35;
     margin-top: 0;
-    width: min(512px, calc(100vw - 24px));
+    width: min(512px, calc(100% - 24px));
     height: min(546px, 70dvh);
     max-height: calc(100dvh - 110px);
     opacity: 0;
