@@ -8,7 +8,8 @@ import { firebaseConfig, VAPID_KEY, WORKER_URL } from "./config.js";
 import { createLoginFx } from "./login-fx.js?v=2";
 import { createPresenceManager } from "./presence.js?v=2";
 import { initLogoutIce } from "./logout-ice.js?v=2";
-import { createSearchController } from "./search.js?v=2";
+import { createSearchController } from "./search.js?v=3";
+import { createActivityLogger } from "./activity-logs.js?v=1";
 
 const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
@@ -149,6 +150,22 @@ const gifSectionLabel = document.getElementById("gif-section-label");
 const gifMasonry = document.getElementById("gif-masonry");
 const gifStatus = document.getElementById("gif-status");
 
+// Isolated Activity Logger (writes only under activityLogs for pratishtha; never touches presence)
+const activityLogs = createActivityLogger({
+  db,
+  messagesContainer,
+  msgInput,
+  getRoomPin: () => roomPin,
+  getMe: () => me,
+  isHoverDevice,
+  getServerNow: () => presence.getServerNow(),
+  getSortedMessages,
+  getRowNode: (id) => rowNodes.get(id),
+  isGifUrl,
+  getDateKey,
+  isEditing: () => Boolean(editingMsgId)
+});
+
 // Modular Search Controller
 const search = createSearchController({
   db,
@@ -169,7 +186,9 @@ const search = createSearchController({
   onBeforeOpen: () => {
     closeGifPicker();
     setSelectedRow(null);
-  }
+    activityLogs.flushDwell();
+  },
+  onSearchExecuted: (info) => activityLogs.logSearchQuery(info)
 });
 
 // Snowflake Loading Overlay Gate (batches initial render once so the spin never stutters)
@@ -397,6 +416,7 @@ async function startChat({ verifyPinInBackground = false } = {}) {
   search.init();
   setupGifPicker();
   setupGifFavorites();
+  activityLogs.init();
 
   presence.start({
     roomPin,
@@ -433,6 +453,7 @@ async function startChat({ verifyPinInBackground = false } = {}) {
       }
 
       if (initialRenderComplete) updateSeenTag();
+      activityLogs.onPartnerStatusChange(onlineNow);
       markBootPartReady("presence");
     }
   });
@@ -459,6 +480,7 @@ async function startChat({ verifyPinInBackground = false } = {}) {
 }
 
 async function performCleanLogout() {
+  activityLogs.flushAll();
   clearTimeout(typingTimeout);
   try {
     if (roomPin) localStorage.removeItem(`c4t_cache_${roomPin}`);
@@ -1373,6 +1395,7 @@ function createMessageRow(msgId) {
     if (replyContext && currentMsg.replyTo?.id) {
       e.stopPropagation();
       setSelectedRow(null);
+      activityLogs.logReplyJump(currentMsg);
       jumpToMessage(currentMsg.replyTo.id, replyContext);
       return;
     }
@@ -1625,6 +1648,7 @@ function triggerReply(msg) {
 }
 
 function triggerEdit(msg) {
+  activityLogs.flushDraft("abandoned");
   clearContext();
   editingMsgId = msg.id;
   document.getElementById("context-label").textContent = "Editing message";
@@ -2363,6 +2387,7 @@ async function sendMessage() {
     setImageUploadingUI(true);
     try {
       await set(newMsgRef, payload);
+      activityLogs.onMessageSent(text);
       msgInput.value = "";
       autoResizeInput();
       pendingImageBase64 = null;
@@ -2381,6 +2406,7 @@ async function sendMessage() {
     autoResizeInput();
     clearContext();
     await set(newMsgRef, payload);
+    activityLogs.onMessageSent(text);
   }
 
   let isPartnerOnline = presence.isPartnerActuallyOnline();
