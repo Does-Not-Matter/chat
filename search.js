@@ -22,7 +22,8 @@ export function createSearchController({
   ensureDateBucketLoaded,
   smoothScrollToRow,
   flashMessageRow,
-  onBeforeOpen
+  onBeforeOpen,
+  onSearchExecuted
 }) {
   // Search DOM Elements
   const searchScreen = document.getElementById("search-screen");
@@ -395,7 +396,7 @@ export function createSearchController({
     }
 
     if (canExecuteSearch()) {
-      runSearch();
+      runSearch(true);
     }
     setSearchBuffering(false);
   }
@@ -673,7 +674,7 @@ export function createSearchController({
     renderSearchPagination(totalPages);
   }
 
-  function runSearch() {
+  function runSearch(isUserInitiated = false) {
     if (!canExecuteSearch()) {
       resetSearchResultsUI();
       return;
@@ -711,6 +712,13 @@ export function createSearchController({
     currentSearchTerms = terms;
     currentSearchRawQuery = rawQuery;
     renderSearchPage(1);
+
+    if (isUserInitiated && typeof onSearchExecuted === "function") {
+      onSearchExecuted({
+        query: buildLoggedQuery(),
+        resultCount: matches.length
+      });
+    }
   }
 
   function init() {
