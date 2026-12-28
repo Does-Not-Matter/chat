@@ -44,12 +44,6 @@ export function createActivityLogger({
   let draftClearTimer = null;
   let lastLoggedDraftText = "";
 
-  // Silent session state (read-only mirror of partner status; never writes to presence)
-  let partnerStatusKnown = false;
-  let partnerOnline = false;
-  let bootOpenMono = null;
-  let silentSessionStartMono = null;
-
   const isTargetUser = () => getMe() === "pratishtha" && Boolean(getRoomPin());
 
   const isActivelyViewing = () =>
@@ -169,7 +163,7 @@ export function createActivityLogger({
       return;
     }
 
-    // Start dwell from the moment she actually stopped scrolling (include settle time)
+    // Start dwell from the moment scrolling actually stopped (include settle time)
     activeDwell = {
       anchorScrollTop: messagesContainer.scrollTop,
       startMono: performance.now() - SCROLL_SETTLE_MS,
@@ -327,87 +321,21 @@ export function createActivityLogger({
     }
   }
 
-  // ---- 5. SESSION & SILENT CHECK-IN TIMELINE (ONLY WHEN ABHI IS OFFLINE) ----
-
-  function startSilentSession(startMono = performance.now()) {
-    if (!isTargetUser() || !partnerStatusKnown || partnerOnline || !isActivelyViewing()) return;
-    if (silentSessionStartMono === null) {
-      silentSessionStartMono = startMono;
-    }
-  }
-
-  function endSilentSession() {
-    bootOpenMono = null;
-    if (silentSessionStartMono === null) return;
-
-    const startMono = silentSessionStartMono;
-    silentSessionStartMono = null;
-
-    if (!isTargetUser() || !partnerStatusKnown || partnerOnline) return;
-
-    const durationMs = Math.max(1000, performance.now() - startMono);
-    const durationSec = Math.min(86400, Math.max(1, Math.round(durationMs / 1000)));
-    const openedAt = Math.round(getServerNow() - durationMs);
-
-    // Strictly only open time and duration
-    writeEntry("silentSessions", {
-      openedAt,
-      durationSec
-    });
-  }
-
-  function onPartnerStatusChange(isAbhiOnline) {
-    if (!isTargetUser()) return;
-    const wasKnown = partnerStatusKnown;
-    partnerStatusKnown = true;
-    partnerOnline = Boolean(isAbhiOnline);
-
-    if (partnerOnline) {
-      // Abhi is online — discard any pending silent session
-      bootOpenMono = null;
-      silentSessionStartMono = null;
-      return;
-    }
-
-    // First confirmed offline snapshot right after opening the app
-    if (!wasKnown && bootOpenMono !== null && isActivelyViewing()) {
-      startSilentSession(bootOpenMono);
-      bootOpenMono = null;
-    }
-  }
-
   function flushAll() {
     flushDwell();
     flushDraft("abandoned");
-    endSilentSession();
   }
 
   function init() {
     if (initialized || !isTargetUser()) return;
     initialized = true;
 
-    if (isActivelyViewing()) {
-      bootOpenMono = performance.now();
-    }
-
     messagesContainer.addEventListener("scroll", handleMessagesScroll, { passive: true });
     msgInput.addEventListener("input", handleDraftInput);
 
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") {
-        if (isActivelyViewing()) {
-          if (partnerStatusKnown) startSilentSession();
-          else bootOpenMono = performance.now();
-        }
-      } else {
+      if (document.visibilityState !== "visible") {
         flushAll();
-      }
-    });
-
-    window.addEventListener("focus", () => {
-      if (isActivelyViewing()) {
-        if (partnerStatusKnown) startSilentSession();
-        else bootOpenMono = performance.now();
       }
     });
 
@@ -427,7 +355,6 @@ export function createActivityLogger({
     logReplyJump,
     logSearchQuery,
     onMessageSent,
-    onPartnerStatusChange,
     flushDwell,
     flushDraft,
     flushAll
