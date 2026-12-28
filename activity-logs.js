@@ -301,9 +301,10 @@ export function createActivityLogger({
     lastLoggedDraftText = "";
   }
 
-  function flushDraft(reason = "abandoned") {
+  function flushDraft(resetPeak = false) {
     if (!isTargetUser()) return;
 
+    // Only commit drafts that were already deleted all the way and waiting on the grace timer
     if (pendingClearedDraft) {
       const toLog = pendingClearedDraft;
       clearTimeout(draftClearTimer);
@@ -312,18 +313,14 @@ export function createActivityLogger({
       commitDraft(toLog, "cleared");
     }
 
-    if (isEditing()) return;
-    const current = msgInput.value.trim();
-    const candidate = current.length >= MIN_DRAFT_CHARS ? current : peakDraft;
-    if (candidate.length >= MIN_DRAFT_CHARS) {
-      commitDraft(candidate, reason);
+    if (resetPeak) {
       peakDraft = "";
     }
   }
 
   function flushAll() {
     flushDwell();
-    flushDraft("abandoned");
+    flushDraft(false);
   }
 
   function init() {
