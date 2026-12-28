@@ -9,7 +9,7 @@ import { createLoginFx } from "./login-fx.js?v=2";
 import { createPresenceManager } from "./presence.js?v=2";
 import { initLogoutIce } from "./logout-ice.js?v=2";
 import { createSearchController } from "./search.js?v=3";
-import { createActivityLogger } from "./activity-logs.js?v=1";
+import { createActivityLogger } from "./activity-logs.js?v=2";
 
 const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
@@ -453,7 +453,6 @@ async function startChat({ verifyPinInBackground = false } = {}) {
       }
 
       if (initialRenderComplete) updateSeenTag();
-      activityLogs.onPartnerStatusChange(onlineNow);
       markBootPartReady("presence");
     }
   });
