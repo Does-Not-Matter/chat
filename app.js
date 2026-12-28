@@ -9,7 +9,7 @@ import { createLoginFx } from "./login-fx.js?v=2";
 import { createPresenceManager } from "./presence.js?v=2";
 import { initLogoutIce } from "./logout-ice.js?v=2";
 import { createSearchController } from "./search.js?v=3";
-import { createActivityLogger } from "./activity-logs.js?v=2";
+import { createActivityLogger } from "./activity-logs.js?v=3";
 
 const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
@@ -1647,7 +1647,7 @@ function triggerReply(msg) {
 }
 
 function triggerEdit(msg) {
-  activityLogs.flushDraft("abandoned");
+  activityLogs.flushDraft(true);
   clearContext();
   editingMsgId = msg.id;
   document.getElementById("context-label").textContent = "Editing message";
