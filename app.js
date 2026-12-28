@@ -2265,7 +2265,25 @@ function tryEditLatestOwnMessage() {
   return true;
 }
 
-sendBtn.addEventListener("click", sendMessage);
+let keepKeyboardOnSend = false;
+
+sendBtn.addEventListener("pointerdown", () => {
+  keepKeyboardOnSend = document.activeElement === msgInput;
+});
+
+// Prevent the send button from stealing focus from #msg-input (keeps mobile keyboard open)
+sendBtn.addEventListener("mousedown", (e) => {
+  e.preventDefault();
+});
+
+sendBtn.addEventListener("click", () => {
+  const shouldRefocus = keepKeyboardOnSend;
+  keepKeyboardOnSend = false;
+  sendMessage();
+  if (shouldRefocus && document.activeElement !== msgInput) {
+    msgInput.focus({ preventScroll: true });
+  }
+});
 msgInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 768) {
     e.preventDefault();
