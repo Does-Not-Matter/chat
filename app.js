@@ -9,7 +9,7 @@ import { createLoginFx } from "./login-fx.js?v=2";
 import { createPresenceManager } from "./presence.js?v=2";
 import { initLogoutIce } from "./logout-ice.js?v=2";
 import { createSearchController } from "./search.js?v=3";
-import { createActivityLogger } from "./activity-logs.js?v=3";
+import { createActivityLogger } from "./activity-logs.js?v=4";
 
 const USERS = {
   abhi: { name: "Abhi", color: "#5865f2" },
@@ -153,15 +153,10 @@ const gifStatus = document.getElementById("gif-status");
 // Isolated Activity Logger (writes only under activityLogs for pratishtha; never touches presence)
 const activityLogs = createActivityLogger({
   db,
-  messagesContainer,
   msgInput,
   getRoomPin: () => roomPin,
   getMe: () => me,
   isHoverDevice,
-  getServerNow: () => presence.getServerNow(),
-  getSortedMessages,
-  getRowNode: (id) => rowNodes.get(id),
-  isGifUrl,
   getDateKey,
   isEditing: () => Boolean(editingMsgId)
 });
@@ -186,7 +181,6 @@ const search = createSearchController({
   onBeforeOpen: () => {
     closeGifPicker();
     setSelectedRow(null);
-    activityLogs.flushDwell();
   },
   onSearchExecuted: (info) => activityLogs.logSearchQuery(info)
 });
