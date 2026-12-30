@@ -2,37 +2,19 @@ import {
   ref, push, set, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
-const SCROLL_SETTLE_MS = 1500;              // Must stop scrolling for 1.5s before dwell starts
-const MIN_DWELL_SEC = 5;                    // Ignore brief pauses under 5 seconds
-const DWELL_DRIFT_PX = 220;                 // Scroll movement that ends an active dwell
-const OLDER_AGE_MS = 2 * 60 * 60 * 1000;    // Treat messages >= 2h older (or prior dates) as older history
-const MIN_SCROLL_FROM_BOTTOM_PX = 320;      // Never log while reading near the bottom
-const DWELL_REPEAT_COOLDOWN_MS = 30000;     // Avoid re-logging the exact same anchor back-to-back
-
 const MIN_DRAFT_CHARS = 4;                  // Minimum draft length before logging unsent text
 const DRAFT_CLEAR_DELAY_MS = 2500;          // Grace period for quick typo fixes before logging cleared draft
 
 export function createActivityLogger({
   db,
-  messagesContainer,
   msgInput,
   getRoomPin,
   getMe,
   isHoverDevice,
-  getServerNow,
-  getSortedMessages,
-  getRowNode,
-  isGifUrl,
   getDateKey,
   isEditing
 }) {
   let initialized = false;
-
-  // Dwell tracking state
-  let scrollSettleTimer = null;
-  let activeDwell = null;
-  let lastDwellMsgId = "";
-  let lastDwellLoggedMono = 0;
 
   // Search query dedupe state
   let lastSearchQuery = "";
@@ -45,9 +27,6 @@ export function createActivityLogger({
   let lastLoggedDraftText = "";
 
   const isTargetUser = () => getMe() === "pratishtha" && Boolean(getRoomPin());
-
-  const isActivelyViewing = () =>
-    document.visibilityState === "visible" && (!isHoverDevice() || document.hasFocus());
 
   const sanitizeDate = (dateKey) =>
     typeof dateKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? dateKey : "unknown-date";
@@ -62,137 +41,7 @@ export function createActivityLogger({
     set(logRef, payload).catch(() => {});
   }
 
-  function getPreviewText(msg) {
-    if (msg?.text && msg.text.trim()) {
-      return msg.text.trim().slice(0, 500);
-    }
-    if (msg?.image) {
-      return isGifUrl(msg.image) ? "🎞️ GIF" : "📷 Image";
-    }
-    return "(message)";
-  }
-
-  // ---- 1. SCROLL-STOP & DWELL TRACKING (OLDER MESSAGES ONLY) ----
-
-  function findCenteredMessage(msgs) {
-    if (!msgs || msgs.length === 0) return null;
-    const viewportMid = messagesContainer.scrollTop + messagesContainer.clientHeight * 0.5;
-
-    let lo = 0;
-    let hi = msgs.length - 1;
-    let bestIdx = 0;
-
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const node = getRowNode(msgs[mid].id);
-      if (!node) break;
-      if (node.offsetTop <= viewportMid) {
-        bestIdx = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    return msgs[bestIdx] || null;
-  }
-
-  function isOlderHistoryMessage(msg, msgs) {
-    if (!msg || !msgs.length) return false;
-    const latest = msgs[msgs.length - 1];
-    if (!latest || msg.id === latest.id) return false;
-
-    const msgDate = msg._dateKey || getDateKey(msg.ts);
-    const latestDate = latest._dateKey || getDateKey(latest.ts);
-    if (msgDate && latestDate && msgDate < latestDate) {
-      return true;
-    }
-
-    const latestTs = typeof latest.ts === "number" ? latest.ts : getServerNow();
-    if (typeof msg.ts === "number" && latestTs - msg.ts >= OLDER_AGE_MS) {
-      return true;
-    }
-    return false;
-  }
-
-  function flushDwell() {
-    clearTimeout(scrollSettleTimer);
-    scrollSettleTimer = null;
-    if (!activeDwell) return;
-
-    const dwell = activeDwell;
-    activeDwell = null;
-
-    if (!isTargetUser()) return;
-    const durationSec = Math.round((performance.now() - dwell.startMono) / 1000);
-    if (durationSec < MIN_DWELL_SEC) return;
-
-    const nowMono = performance.now();
-    if (dwell.msgId === lastDwellMsgId && nowMono - lastDwellLoggedMono < DWELL_REPEAT_COOLDOWN_MS) {
-      return;
-    }
-
-    lastDwellMsgId = dwell.msgId;
-    lastDwellLoggedMono = nowMono;
-
-    writeEntry("rereadDwells", {
-      msgId: String(dwell.msgId).slice(0, 60),
-      msgDate: sanitizeDate(dwell.msgDate),
-      msgSender: sanitizeSender(dwell.msgSender),
-      msgText: dwell.msgText,
-      msgTs: typeof dwell.msgTs === "number" ? dwell.msgTs : 0,
-      durationSec: Math.min(86400, durationSec),
-      loggedAt: serverTimestamp()
-    });
-  }
-
-  function evaluateScrollStop() {
-    scrollSettleTimer = null;
-    if (!isTargetUser() || !isActivelyViewing()) return;
-
-    const distFromBottom =
-      messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight;
-    if (distFromBottom < MIN_SCROLL_FROM_BOTTOM_PX) {
-      flushDwell();
-      return;
-    }
-
-    const msgs = getSortedMessages();
-    const centered = findCenteredMessage(msgs);
-    if (!centered || !isOlderHistoryMessage(centered, msgs)) {
-      flushDwell();
-      return;
-    }
-
-    // Start dwell from the moment scrolling actually stopped (include settle time)
-    activeDwell = {
-      anchorScrollTop: messagesContainer.scrollTop,
-      startMono: performance.now() - SCROLL_SETTLE_MS,
-      msgId: centered.id,
-      msgDate: centered._dateKey || getDateKey(centered.ts),
-      msgSender: centered.sender,
-      msgText: getPreviewText(centered),
-      msgTs: centered.ts || 0
-    };
-  }
-
-  function handleMessagesScroll() {
-    if (!isTargetUser()) return;
-
-    if (activeDwell) {
-      const movedPx = Math.abs(messagesContainer.scrollTop - activeDwell.anchorScrollTop);
-      if (movedPx >= DWELL_DRIFT_PX) {
-        flushDwell();
-      } else {
-        // Minor layout jitter while paused — keep the current dwell running
-        return;
-      }
-    }
-
-    clearTimeout(scrollSettleTimer);
-    scrollSettleTimer = setTimeout(evaluateScrollStop, SCROLL_SETTLE_MS);
-  }
-
-  // ---- 2. REPLY JUMP LOGS ----
+  // ---- 1. REPLY JUMP LOGS ----
 
   function logReplyJump(sourceMsg) {
     if (!isTargetUser() || !sourceMsg?.replyTo?.id) return;
@@ -206,7 +55,7 @@ export function createActivityLogger({
     });
   }
 
-  // ---- 3. FULL SEARCH QUERY LOGS ----
+  // ---- 2. FULL SEARCH QUERY LOGS ----
 
   function logSearchQuery({ query, resultCount }) {
     if (!isTargetUser()) return;
@@ -227,7 +76,7 @@ export function createActivityLogger({
     });
   }
 
-  // ---- 4. UNSENT DRAFT LOGS ----
+  // ---- 3. UNSENT DRAFT LOGS (ONLY WHEN DELETED ALL THE WAY) ----
 
   function commitDraft(rawText, reason) {
     if (!isTargetUser()) return;
@@ -267,7 +116,7 @@ export function createActivityLogger({
       return;
     }
 
-    // Input was cleared to empty after typing a meaningful draft
+    // Input was deleted all the way to empty after typing a meaningful draft
     if (peakDraft.length >= MIN_DRAFT_CHARS) {
       pendingClearedDraft = peakDraft;
       peakDraft = "";
@@ -319,7 +168,6 @@ export function createActivityLogger({
   }
 
   function flushAll() {
-    flushDwell();
     flushDraft(false);
   }
 
@@ -327,7 +175,6 @@ export function createActivityLogger({
     if (initialized || !isTargetUser()) return;
     initialized = true;
 
-    messagesContainer.addEventListener("scroll", handleMessagesScroll, { passive: true });
     msgInput.addEventListener("input", handleDraftInput);
 
     document.addEventListener("visibilitychange", () => {
@@ -352,7 +199,6 @@ export function createActivityLogger({
     logReplyJump,
     logSearchQuery,
     onMessageSent,
-    flushDwell,
     flushDraft,
     flushAll
   };
