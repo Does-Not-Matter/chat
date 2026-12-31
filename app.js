@@ -1535,7 +1535,7 @@ function renderMessages(opts = {}) {
       groupStartTs !== null &&
       (msg.ts - prev.ts) >= 0 &&
       (msg.ts - groupStartTs) >= 0 &&
-      (msg.ts - groupStartTs) < 300000;
+      (msg.ts - groupStartTs) < 435000; // 7 minutes 15 seconds
 
     if (!isGrouped) {
       groupStartTs = typeof msg.ts === "number" ? msg.ts : null;
