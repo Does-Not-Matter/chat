@@ -1514,6 +1514,7 @@ function renderMessages(opts = {}) {
   let firstUnreadNode = null;
   const activeDateKeys = new Set();
   const dateHeadersForMsg = new Map();
+  let groupStartTs = null; // Timestamp of the message that started the current head
 
   msgs.forEach((msg, idx) => {
     const prev = msgs[idx - 1];
@@ -1531,8 +1532,14 @@ function renderMessages(opts = {}) {
       !isNewDate &&
       prev.sender === msg.sender &&
       !msg.replyTo &&
+      groupStartTs !== null &&
       (msg.ts - prev.ts) >= 0 &&
-      (msg.ts - prev.ts) < 300000;
+      (msg.ts - groupStartTs) >= 0 &&
+      (msg.ts - groupStartTs) < 300000;
+
+    if (!isGrouped) {
+      groupStartTs = typeof msg.ts === "number" ? msg.ts : null;
+    }
 
     let row = rowNodes.get(msg.id);
     const isNewNode = !row;
